@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>鸡兔塞笼</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23f5c31f'/%3E%3C/svg%3E">
 <style>
   :root {
     --ink: #4a2c18;
@@ -186,11 +187,11 @@
   </div>
   <div id="tray">
     <button type="button" class="stuff" id="btn-chick">
-      <img src="assets/chicken_body.png" alt="">
+      <img id="img-chick" alt="" width="52" height="52">
       <span class="picker-lab">1头·2脚</span>
     </button>
     <button type="button" class="stuff" id="btn-rab">
-      <img src="assets/rabbit_body.png" alt="">
+      <img id="img-rab" alt="" width="52" height="52">
       <span class="picker-lab">1头·4脚</span>
     </button>
   </div>
@@ -1466,6 +1467,13 @@ window.__ASSET_DATA = {"farm_bg.jpg":"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQA
     }
     bindHold("btn-chick", "c");
     bindHold("btn-rab", "r");
+    if (window.__ASSET_DATA) {
+      if ($("img-chick") && window.__ASSET_DATA["chicken_body.png"]) $("img-chick").src = window.__ASSET_DATA["chicken_body.png"];
+      if ($("img-rab") && window.__ASSET_DATA["rabbit_body.png"]) $("img-rab").src = window.__ASSET_DATA["rabbit_body.png"];
+    } else {
+      if ($("img-chick")) $("img-chick").src = CONFIG.assetPath + "chicken_body.png";
+      if ($("img-rab")) $("img-rab").src = CONFIG.assetPath + "rabbit_body.png";
+    }
     deliverPointerSetup();
     $("btn-next").addEventListener("click", nextFromCard);
     $("btn-mute").addEventListener("click", function () {
