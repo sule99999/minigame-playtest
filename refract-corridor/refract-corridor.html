@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>折光廊</title>
+<style>
+  :root {
+    --bg: #100e0c; --gold: #e4c082; --gold-dim: #b8945a;
+    --text: #d9cbb8; --muted: #8a7d6e; --line: #3a322a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header, footer { flex: 0 0 auto; padding: 10px 16px; }
+  header { border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .title { font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    font-size: 20px; letter-spacing: 0.18em; color: var(--gold); font-weight: 600; }
+  .hud { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text); }
+  .hud b { color: var(--gold); font-weight: 600; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #0b0908; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+  footer { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid #5a4c3a; background: #241e18; color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; min-height: 40px; }
+  button:active { background: #2e261e; }
+  button.primary { border-color: var(--gold-dim); color: var(--gold); }
+  button:disabled { opacity: 0.35; cursor: default; }
+  #hint { flex: 1; font-size: 12px; color: var(--muted); min-width: 12em; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(8,6,4,0.55); pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #1c1712; border: 1px solid var(--gold-dim); border-radius: 14px;
+    padding: 28px 32px 22px; text-align: center; min-width: 240px; box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+  .card h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: var(--gold);
+    font-family: "Songti SC", "Noto Serif SC", Georgia, serif; letter-spacing: 0.12em; }
+  .card p { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">折光廊</div>
+    <div class="hud">
+      <span>第 <b id="hud-level">1</b> / 3 关 · <b id="hud-name">一折</b></span>
+      <span>弹射 <b id="hud-bounce">0</b></span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <div class="card">
+        <h2 id="win-title">击中</h2>
+        <p id="win-sub"></p>
+        <button class="primary" id="btn-next" type="button">下一关</button>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <button id="btn-reset" type="button">重置</button>
+    <button id="btn-fold" type="button" disabled>收起展开</button>
+    <span id="hint">从光点拖出瞄准线，松手射出。射偏时房间会展开成直线。</span>
+  </footer>
+</div>
+<script>
+// <engine>
+(function (root) {
+  const W = 400, H = 300;
+  const BALL_R = 6, TARGET_R = 14, MAX_BOUNCE = 10, MAX_LEN = 2400;
+
+  const LEVELS = [
+    {
+      id: 1, name: "一折",
+      start: { x: 60, y: 150 },
+      target: { x: 340, y: 150 },
+      obstacles: [{ x: 175, y: 95, w: 50, h: 110 }],
+      hint: "挡住了直线。试试撞一次墙。",
+      suggest: { i: 0, j: 1 }
+    },
+    {
+      id: 2, name: "二折",
+      start: { x: 50, y: 250 },
+      target: { x: 350, y: 40 },
+      obstacles: [
+        { x: 160, y: 100, w: 80, h: 160 }
+      ],
+      hint: "两次反射。想像房间在墙外还有一间。",
+      suggest: { i: -1, j: -1 }
+    },
+    {
+      id: 3, name: "三折",
+      start: { x: 40, y: 40 },
+      target: { x: 360, y: 40 },
+      obstacles: [
+        { x: 90, y: 0, w: 24, h: 180 },
+        { x: 280, y: 100, w: 24, h: 190 }
+      ],
+      hint: "三条墙。展开后，瞄准远处那一间里的目标。",
+      suggest: { i: -1, j: 2 }
+    }
+  ];
+
+  function mod2(n) { return ((n % 2) + 2) % 2; }
+
+  function imagePos(t, i, j, w, h) {
+    const Wd = w || W, Hd = h || H;
+    return {
+      x: i * Wd + (mod2(i) ? Wd - t.x : t.x),
+      y: j * Hd + (mod2(j) ? Hd - t.y : t.y)
+    };
+  }
+
+  function mirrorPoint(p, i, j, w, h) {
+    return imagePos(p, i, j, w, h);
+  }
+
+  function mirrorRect(ob, i, j, w, h) {
+    const Wd = w || W, Hd = h || H;
+    const c = [
+      { x: ob.x, y: ob.y },
+      { x: ob.x + ob.w, y: ob.y },
+      { x: ob.x + ob.w, y: ob.y + ob.h },
+      { x: ob.x, y: ob.y + ob.h }
+    ].map(function (p) { return imagePos(p, i, j, Wd, Hd); });
+    const xs = c.map(function (p) { return p.x; });
+    const ys = c.map(function (p) { return p.y; });
+    const minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+    const minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  }
+
+  function wallsOf(roomW, roomH, obstacles) {
+    const segs = [
+      { a: { x: 0, y: 0 }, b: { x: roomW, y: 0 }, nx: 0, ny: 1, kind: "wall" },
+      { a: { x: roomW, y: 0 }, b: { x: roomW, y: roomH }, nx: -1, ny: 0, kind: "wall" },
+      { a: { x: roomW, y: roomH }, b: { x: 0, y: roomH }, nx: 0, ny: -1, kind: "wall" },
+      { a: { x: 0, y: roomH }, b: { x: 0, y: 0 }, nx: 1, ny: 0, kind: "wall" }
+    ];
+    for (const o of obstacles) {
+      segs.push({ a: { x: o.x, y: o.y }, b: { x: o.x + o.w, y: o.y }, nx: 0, ny: -1, kind: "obs" });
+      segs.push({ a: { x: o.x + o.w, y: o.y }, b: { x: o.x + o.w, y: o.y + o.h }, nx: 1, ny: 0, kind: "obs" });
+      segs.push({ a: { x: o.x + o.w, y: o.y + o.h }, b: { x: o.x, y: o.y + o.h }, nx: 0, ny: 1, kind: "obs" });
+      segs.push({ a: { x: o.x, y: o.y + o.h }, b: { x: o.x, y: o.y }, nx: -1, ny: 0, kind: "obs" });
+    }
+    return segs;
+  }
+
+  function raySeg(o, d, a, b) {
+    const sx = b.x - a.x, sy = b.y - a.y;
+    const det = d.x * sy - d.y * sx;
+    if (Math.abs(det) < 1e-12) return null;
+    const rx = a.x - o.x, ry = a.y - o.y;
+    const t = (rx * sy - ry * sx) / det;
+    const u = (rx * d.y - ry * d.x) / det;
+    if (t > 1e-8 && u >= -1e-8 && u <= 1 + 1e-8) return { t: t, u: u, p: { x: o.x + d.x * t, y: o.y + d.y * t } };
+    return null;
+  }
+
+  function rayCircle(o, d, c, r) {
+    const fx = o.x - c.x, fy = o.y - c.y;
+    const A = d.x * d.x + d.y * d.y;
+    const B = 2 * (fx * d.x + fy * d.y);
+    const C = fx * fx + fy * fy - r * r;
+    const disc = B * B - 4 * A * C;
+    if (disc < 0 || A < 1e-16) return null;
+    const s = Math.sqrt(disc);
+    const t1 = (-B - s) / (2 * A), t2 = (-B + s) / (2 * A);
+    const t = t1 > 1e-8 ? t1 : (t2 > 1e-8 ? t2 : null);
+    if (t == null) return null;
+    return { t: t, p: { x: o.x + d.x * t, y: o.y + d.y * t } };
+  }
+
+  function shoot(level, dir) {
+    const len = Math.hypot(dir.x, dir.y) || 1;
+    let d = { x: dir.x / len, y: dir.y / len };
+    let o = { x: level.start.x, y: level.start.y };
+    const segs = wallsOf(W, H, level.obstacles);
+    const path = [{ x: o.x, y: o.y }];
+    let bounces = 0, travel = 0, hit = false, blocked = false;
+    for (let step = 0; step < 24; step++) {
+      let best = null;
+      const tc = rayCircle(o, d, level.target, TARGET_R + BALL_R * 0.3);
+      if (tc) best = { type: "target", t: tc.t, p: tc.p };
+      for (const s of segs) {
+        const h = raySeg(o, d, s.a, s.b);
+        if (!h) continue;
+        if (!best || h.t < best.t) best = { type: s.kind, t: h.t, p: h.p, nx: s.nx, ny: s.ny };
+      }
+      if (!best) break;
+      travel += best.t;
+      if (travel > MAX_LEN) {
+        const left = best.t - (travel - MAX_LEN);
+        path.push({ x: o.x + d.x * left, y: o.y + d.y * left });
+        break;
+      }
+      path.push({ x: best.p.x, y: best.p.y });
+      if (best.type === "target") { hit = true; break; }
+      if (best.type === "obs") { blocked = true; break; }
+      bounces += 1;
+      if (bounces > MAX_BOUNCE) break;
+      const dot = d.x * best.nx + d.y * best.ny;
+      d = { x: d.x - 2 * dot * best.nx, y: d.y - 2 * dot * best.ny };
+      o = { x: best.p.x + d.x * 0.15, y: best.p.y + d.y * 0.15 };
+    }
+    return { hit: hit, blocked: blocked, path: path, bounces: bounces, travel: travel, dir: { x: dir.x / len, y: dir.y / len } };
+  }
+
+  function shootAtImage(level, i, j) {
+    const img = imagePos(level.target, i, j);
+    return shoot(level, { x: img.x - level.start.x, y: img.y - level.start.y });
+  }
+
+  function lineHitsObstacleUnfold(level, i, j) {
+    const img = imagePos(level.target, i, j);
+    const s = level.start;
+    const d = { x: img.x - s.x, y: img.y - s.y };
+    // walk tiles along the straight line and test mirrored obstacles
+    const len = Math.hypot(d.x, d.y);
+    if (len < 1e-6) return true;
+    const steps = 80;
+    for (let k = 1; k < steps; k++) {
+      const t = k / steps;
+      const ux = s.x + d.x * t, uy = s.y + d.y * t;
+      const ti = Math.floor(ux / W + 1e-9) - (ux < 0 && ux % W !== 0 ? 1 : 0);
+      const tj = Math.floor(uy / H + 1e-9) - (uy < 0 && uy % H !== 0 ? 1 : 0);
+      // better tile index:
+      const ii = Math.floor(Math.floor(ux) / W) - (ux < 0 && (ux % W) !== 0 ? 0 : 0);
+    }
+    return false;
+  }
+
+  root.RefractEngine = {
+    W: W, H: H, BALL_R: BALL_R, TARGET_R: TARGET_R, LEVELS: LEVELS,
+    imagePos: imagePos, mirrorPoint: mirrorPoint, mirrorRect: mirrorRect,
+    shoot: shoot, shootAtImage: shootAtImage, wallsOf: wallsOf, mod2: mod2
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);
+// </engine>
+
+(function () {
+  const E = window.RefractEngine;
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  let dpr = 1, vw = 0, vh = 0;
+  let levelIndex = 0, level = null;
+  let aiming = null, shot = null, animT = 0, unfolding = false, won = false;
+  let unfoldT = 0, cam, lastBounces = 0;
+
+  function loadLevel(i) {
+    levelIndex = i;
+    level = E.LEVELS[i];
+    aiming = null; shot = null; animT = 0; unfolding = false; won = false; unfoldT = 0; lastBounces = 0;
+    document.getElementById("overlay").classList.remove("show");
+    document.getElementById("hud-level").textContent = String(i + 1);
+    document.getElementById("hud-name").textContent = level.name;
+    document.getElementById("hud-bounce").textContent = "0";
+    document.getElementById("hint").textContent = level.hint;
+    document.getElementById("btn-fold").disabled = true;
+    layout();
+    draw();
+  }
+
+  function fitCam(mode) {
+    const pad = 18;
+    if (mode === "unfold" && shot) {
+      const dir = shot.dir;
+      const L = Math.max(shot.travel, 1);
+      const end = { x: level.start.x + dir.x * L, y: level.start.y + dir.y * L };
+      const xs = [0, E.W, end.x, level.start.x], ys = [0, E.H, end.y, level.start.y];
+      // include a 5x5 of rooms around 0
+      const iMin = Math.min(0, Math.floor(end.x / E.W) - 1);
+      const iMax = Math.max(0, Math.ceil(end.x / E.W) + 1);
+      const jMin = Math.min(0, Math.floor(end.y / E.H) - 1);
+      const jMax = Math.max(0, Math.ceil(end.y / E.H) + 1);
+      const minX = iMin * E.W, maxX = (iMax + 1) * E.W;
+      const minY = jMin * E.H, maxY = (jMax + 1) * E.H;
+      const s = Math.min((vw - pad * 2) / (maxX - minX), (vh - pad * 2) / (maxY - minY));
+      return { s: s, x: (vw - (minX + maxX) * s) / 2, y: (vh - (minY + maxY) * s) / 2, iMin: iMin, iMax: iMax, jMin: jMin, jMax: jMax };
+    }
+    const s = Math.min((vw - pad * 2) / E.W, (vh - pad * 2) / E.H);
+    return { s: s, x: (vw - E.W * s) / 2, y: (vh - E.H * s) / 2, iMin: 0, iMax: 0, jMin: 0, jMax: 0 };
+  }
+
+  function layout() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, r.width * dpr);
+    canvas.height = Math.max(1, r.height * dpr);
+    vw = r.width; vh = r.height;
+    cam = fitCam(unfolding ? "unfold" : "room");
+  }
+
+  function toS(p) { return { x: cam.x + p.x * cam.s, y: cam.y + p.y * cam.s }; }
+
+  function drawRoom(origin, flipX, flipY, dim) {
+    const o = origin;
+    const W = E.W, H = E.H;
+    function mp(p) {
+      return { x: o.x + (flipX ? W - p.x : p.x), y: o.y + (flipY ? H - p.y : p.y) };
+    }
+    const corners = [mp({ x: 0, y: 0 }), mp({ x: W, y: 0 }), mp({ x: W, y: H }), mp({ x: 0, y: H })];
+    const xs = corners.map(function (p) { return p.x; }), ys = corners.map(function (p) { return p.y; });
+    const rx = Math.min.apply(null, xs), ry = Math.min.apply(null, ys);
+    const a = toS({ x: rx, y: ry });
+    const b = toS({ x: rx + W, y: ry + H });
+    ctx.fillStyle = dim ? "rgba(22,18,14,0.45)" : "#1a1510";
+    ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    ctx.strokeStyle = dim ? "rgba(90,80,68,0.55)" : "#6a5a42";
+    ctx.lineWidth = dim ? 1 : 2.2;
+    ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    for (const ob of level.obstacles) {
+      const r = E.mirrorRect(ob, origin.i, origin.j);
+      const p = toS({ x: r.x, y: r.y });
+      const q = toS({ x: r.x + r.w, y: r.y + r.h });
+      ctx.fillStyle = dim ? "rgba(40,34,28,0.7)" : "#2c2620";
+      ctx.fillRect(p.x, p.y, q.x - p.x, q.y - p.y);
+      ctx.strokeStyle = dim ? "rgba(80,70,60,0.5)" : "#4a4036";
+      ctx.strokeRect(p.x, p.y, q.x - p.x, q.y - p.y);
+    }
+    const t = E.imagePos(level.target, origin.i, origin.j);
+    const ts = toS(t);
+    ctx.beginPath();
+    ctx.arc(ts.x, ts.y, E.TARGET_R * cam.s, 0, Math.PI * 2);
+    ctx.fillStyle = origin.i === 0 && origin.j === 0 ? "#c45a3a" : "rgba(196,90,58,0.35)";
+    ctx.fill();
+    ctx.strokeStyle = origin.i === 0 && origin.j === 0 ? "#f0c0a0" : "rgba(240,192,160,0.4)";
+    ctx.stroke();
+  }
+
+  function pathPoint(path, t) {
+    let dist = 0;
+    const segs = [];
+    for (let i = 1; i < path.length; i++) {
+      const d = Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+      segs.push(d); dist += d;
+    }
+    const want = Math.max(0, Math.min(1, t)) * dist;
+    let acc = 0;
+    for (let i = 1; i < path.length; i++) {
+      if (acc + segs[i - 1] >= want) {
+        const u = segs[i - 1] < 1e-9 ? 1 : (want - acc) / segs[i - 1];
+        return {
+          x: path[i - 1].x + (path[i].x - path[i - 1].x) * u,
+          y: path[i - 1].y + (path[i].y - path[i - 1].y) * u
+        };
+      }
+      acc += segs[i - 1];
+    }
+    return path[path.length - 1];
+  }
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
+    ctx.fillStyle = "#0b0908";
+    ctx.fillRect(0, 0, vw, vh);
+
+    cam = fitCam(unfolding ? "unfold" : "room");
+
+    if (unfolding && shot) {
+      for (let j = cam.jMin; j <= cam.jMax; j++) {
+        for (let i = cam.iMin; i <= cam.iMax; i++) {
+          drawRoom({ x: i * E.W, y: j * E.H, i: i, j: j }, E.mod2(i), E.mod2(j), !(i === 0 && j === 0));
+        }
+      }
+      const L = shot.travel;
+      const end = { x: level.start.x + shot.dir.x * L, y: level.start.y + shot.dir.y * L };
+      const a = toS(level.start), b = toS(end);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = "rgba(255, 220, 140, 0.9)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#e4c082";
+      ctx.font = "11px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("展开后的直线弹道", (a.x + b.x) / 2, (a.y + b.y) / 2 - 10);
+    } else {
+      drawRoom({ x: 0, y: 0, i: 0, j: 0 }, 0, 0, false);
+    }
+
+    // bounced path in the real room (always, if we have a shot and not fully unfolded-only)
+    if (shot && !unfolding) {
+      ctx.beginPath();
+      const p0 = toS(shot.path[0]);
+      ctx.moveTo(p0.x, p0.y);
+      const shown = pathPrefix(shot.path, animT);
+      for (let i = 1; i < shown.length; i++) {
+        const p = toS(shown[i]);
+        ctx.lineTo(p.x, p.y);
+      }
+      ctx.strokeStyle = shot.hit ? "#e4c082" : "#c07050";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      const ball = pathPoint(shot.path, animT);
+      drawBall(ball);
+    } else if (shot && unfolding) {
+      const L = shot.travel * Math.min(1, animT);
+      const ball = { x: level.start.x + shot.dir.x * L, y: level.start.y + shot.dir.y * L };
+      drawBall(ball);
+    } else {
+      drawBall(level.start);
+    }
+
+    if (aiming && aiming.dir) {
+      const a = toS(level.start);
+      const len = 80;
+      const b = toS({ x: level.start.x + aiming.dir.x * len, y: level.start.y + aiming.dir.y * len });
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = "rgba(255,230,170,0.85)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffe9b0";
+      ctx.fill();
+    }
+  }
+
+  function pathPrefix(path, t) {
+    const pt = pathPoint(path, t);
+    const out = [path[0]];
+    let dist = 0, total = 0;
+    for (let i = 1; i < path.length; i++) total += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    const want = t * total;
+    for (let i = 1; i < path.length; i++) {
+      const d = Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+      if (dist + d >= want) { out.push(pt); return out; }
+      out.push(path[i]);
+      dist += d;
+    }
+    return path;
+  }
+
+  function drawBall(p) {
+    const s = toS(p);
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, Math.max(4, E.BALL_R * cam.s + 2), 0, Math.PI * 2);
+    const g = ctx.createRadialGradient(s.x - 2, s.y - 2, 0, s.x, s.y, 10);
+    g.addColorStop(0, "#fff6d8");
+    g.addColorStop(1, "#e0a04a");
+    ctx.fillStyle = g;
+    ctx.shadowColor = "#ffcc66";
+    ctx.shadowBlur = 12;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+
+  function fire(dir) {
+    if (won || unfolding) return null;
+    const res = E.shoot(level, dir);
+    shot = res;
+    animT = 0;
+    lastBounces = res.bounces;
+    document.getElementById("hud-bounce").textContent = String(res.bounces);
+    aiming = null;
+    draw();
+    return res;
+  }
+
+  function finishShot() {
+    if (!shot) return;
+    if (shot.hit) {
+      won = true;
+      document.getElementById("win-title").textContent = "击中";
+      document.getElementById("win-sub").textContent = "弹了 " + shot.bounces + " 次。";
+      document.getElementById("btn-next").textContent = levelIndex >= 2 ? "再来一次" : "下一关";
+      document.getElementById("overlay").classList.add("show");
+    } else {
+      unfolding = true;
+      unfoldT = 0;
+      document.getElementById("btn-fold").disabled = false;
+      document.getElementById("hint").textContent = "房间展开了。那条直线就是弹道。点「收起展开」再瞄准。";
+      layout();
+    }
+    draw();
+  }
+
+  function tick() {
+    if (shot && animT < 1 && !unfolding) {
+      animT = Math.min(1, animT + Math.max(0.03, 20 / Math.max(shot.travel, 30)));
+      if (animT >= 1) finishShot();
+      draw();
+    } else if (unfolding && shot && animT < 1) {
+      animT = 1;
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function eventPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+  function toWorld(p) {
+    return { x: (p.x - cam.x) / cam.s, y: (p.y - cam.y) / cam.s };
+  }
+
+  canvas.addEventListener("pointerdown", function (ev) {
+    ev.preventDefault();
+    if (won || unfolding) return;
+    if (shot && animT < 1) return;
+    try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+    const w = toWorld(eventPos(ev));
+    aiming = { id: ev.pointerId, dir: { x: w.x - level.start.x, y: w.y - level.start.y } };
+    shot = null;
+    draw();
+  });
+  canvas.addEventListener("pointermove", function (ev) {
+    if (!aiming || aiming.id !== ev.pointerId) return;
+    const w = toWorld(eventPos(ev));
+    aiming.dir = { x: w.x - level.start.x, y: w.y - level.start.y };
+    draw();
+  });
+  function endPointer(ev) {
+    if (!aiming || aiming.id !== ev.pointerId) return;
+    const dir = aiming.dir;
+    try { canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
+    if (Math.hypot(dir.x, dir.y) < 8) { aiming = null; draw(); return; }
+    fire(dir);
+  }
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  document.getElementById("btn-reset").addEventListener("click", function () { loadLevel(levelIndex); });
+  document.getElementById("btn-fold").addEventListener("click", function () {
+    unfolding = false;
+    shot = null;
+    animT = 0;
+    document.getElementById("btn-fold").disabled = true;
+    document.getElementById("hint").textContent = level.hint;
+    layout();
+    draw();
+  });
+  document.getElementById("btn-next").addEventListener("click", function () {
+    if (levelIndex >= E.LEVELS.length - 1) loadLevel(0);
+    else loadLevel(levelIndex + 1);
+  });
+  window.addEventListener("resize", function () { layout(); draw(); });
+
+  window.__test = {
+    setLevel: function (n) { loadLevel((n | 0) - 1); return this.getState(); },
+    shootDir: function (x, y) {
+      unfolding = false; won = false; shot = null; animT = 0;
+      fire({ x: x, y: y }); animT = 1; finishShot(); return this.getState();
+    },
+    shootAtImage: function (i, j) {
+      unfolding = false; won = false; shot = null; animT = 0;
+      const img = E.imagePos(level.target, i, j);
+      fire({ x: img.x - level.start.x, y: img.y - level.start.y });
+      animT = 1; finishShot();
+      return this.getState();
+    },
+    dismissUnfold: function () {
+      unfolding = false; shot = null; animT = 0;
+      document.getElementById("btn-fold").disabled = true;
+      layout(); draw();
+      return this.getState();
+    },
+    startScreen: function () { return toS(level.start); },
+    aimScreen: function (wx, wy) { return toS({ x: wx, y: wy }); },
+    showUnfold: function () { unfolding = true; layout(); draw(); return this.getState(); },
+    getState: function () {
+      return {
+        level: levelIndex + 1, name: level.name,
+        won: won, unfolding: unfolding, bounces: lastBounces,
+        hit: !!(shot && shot.hit), blocked: !!(shot && shot.blocked),
+        pathLen: shot ? shot.path.length : 0,
+        suggest: level.suggest
+      };
+    }
+  };
+
+  loadLevel(0);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

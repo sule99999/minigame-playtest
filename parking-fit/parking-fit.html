@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>刚好停进</title>
+<style>
+  :root {
+    --bg: #100e0c; --gold: #e4c082; --gold-dim: #b8945a;
+    --text: #d9cbb8; --muted: #8a7d6e; --line: #3a322a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header, footer { flex: 0 0 auto; padding: 10px 16px; }
+  header { border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .title { font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    font-size: 20px; letter-spacing: 0.18em; color: var(--gold); font-weight: 600; }
+  .hud { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text); }
+  .hud b { color: var(--gold); font-weight: 600; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #0b0908; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+  footer { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid #5a4c3a; background: #241e18; color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; min-height: 40px; }
+  button:active { background: #2e261e; }
+  button.primary { border-color: var(--gold-dim); color: var(--gold); }
+  button:disabled { opacity: 0.35; cursor: default; }
+  #hint { flex: 1; font-size: 12px; color: var(--muted); min-width: 10em; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(8,6,4,0.55); pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #1c1712; border: 1px solid var(--gold-dim); border-radius: 14px;
+    padding: 28px 24px 22px; text-align: center; min-width: 240px; max-width: 320px;
+    box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+  .card h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: var(--gold);
+    font-family: "Songti SC", "Noto Serif SC", Georgia, serif; letter-spacing: 0.12em; }
+  .card p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">刚好停进</div>
+    <div class="hud">
+      <span>第 <b id="hud-level">1</b> / 3 关 · <b id="hud-name">四车</b></span>
+      <span>车位 <b id="hud-n">4</b></span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <div class="card">
+        <h2 id="win-title">刚好停进</h2>
+        <p id="win-sub"></p>
+        <button class="primary" id="btn-next" type="button">下一关</button>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <button class="primary" id="btn-go" type="button">放行</button>
+    <button id="btn-reset" type="button">重置</button>
+    <span id="hint">改一辆车的偏好车位（点＋/－），再放行。被占就往前开，开出尽头就失败。</span>
+  </footer>
+</div>
+<script>
+// <engine>
+(function (root) {
+  const LEVELS = [
+    { id: 1, name: "四车", n: 4, start: [2, 2, 2, 2], solution: [1, 2, 2, 2] },
+    { id: 2, name: "六车", n: 6, start: [1, 2, 3, 5, 5, 5], solution: [1, 2, 3, 4, 5, 5] },
+    { id: 3, name: "八车", n: 8, start: [1, 2, 3, 4, 5, 6, 8, 8], solution: [1, 2, 3, 4, 5, 6, 7, 8] }
+  ];
+
+  function isPF(prefs) {
+    const b = prefs.slice().sort(function (a, c) { return a - c; });
+    for (let i = 0; i < b.length; i++) if (b[i] > i + 1) return false;
+    return true;
+  }
+
+  function park(prefs) {
+    const n = prefs.length;
+    const taken = new Array(n + 2);
+    for (let i = 0; i < taken.length; i++) taken[i] = false;
+    const placed = [];
+    for (let i = 0; i < n; i++) {
+      let s = prefs[i];
+      while (s <= n && taken[s]) s++;
+      if (s > n) return { ok: false, placed: placed, failed: i, failFrom: prefs[i] };
+      taken[s] = true;
+      placed.push({ car: i, prefer: prefs[i], spot: s, bumped: s !== prefs[i] });
+    }
+    return { ok: true, placed: placed, failed: -1 };
+  }
+
+  root.ParkEngine = { LEVELS: LEVELS, isPF: isPF, park: park };
+})(typeof globalThis !== "undefined" ? globalThis : this);
+// </engine>
+
+(function () {
+  const E = window.ParkEngine;
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const COLORS = ["#d4a574", "#c8b48a", "#e0c070", "#c09060", "#b8a078", "#d8b070", "#c4a060", "#e8c890"];
+  let dpr = 1, vw = 0, vh = 0;
+  let levelIndex = 0, prefs = [], selected = 0;
+  let running = false, result = null, animT = 0, won = false, failed = false;
+  let layoutSlots = [], layoutCars = [], layoutBtns = [];
+
+  function loadLevel(i) {
+    levelIndex = i;
+    const lv = E.LEVELS[i];
+    prefs = lv.start.slice();
+    selected = 0; running = false; result = null; animT = 0; won = false; failed = false;
+    document.getElementById("overlay").classList.remove("show");
+    document.getElementById("btn-go").disabled = false;
+    document.getElementById("hud-level").textContent = String(i + 1);
+    document.getElementById("hud-name").textContent = lv.name;
+    document.getElementById("hud-n").textContent = String(lv.n);
+    document.getElementById("hint").textContent = "点一辆车，用＋/－改它的偏好车位，再点「放行」。";
+    layoutAll();
+    draw();
+  }
+
+  function n() { return E.LEVELS[levelIndex].n; }
+
+  function setPref(i, v) {
+    if (running || won) return;
+    const nn = n();
+    prefs[i] = Math.max(1, Math.min(nn, v));
+    draw();
+  }
+
+  function layoutAll() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, r.width * dpr);
+    canvas.height = Math.max(1, r.height * dpr);
+    vw = r.width; vh = r.height;
+    const nn = n();
+    const topH = 86;
+    const streetX = vw * 0.38, streetW = Math.min(132, vw * 0.4);
+    const padB = 18, exitH = 36;
+    const usable = vh - topH - padB - exitH;
+    const slotH = Math.min(52, usable / nn);
+    const y0 = topH;
+    layoutSlots = [];
+    for (let i = 0; i < nn; i++) {
+      layoutSlots.push({ i: i, spot: i + 1, x: streetX, y: y0 + i * slotH, w: streetW, h: slotH - 4 });
+    }
+    layoutCars = [];
+    const cx = 10, cw = streetX - 18;
+    const ch = Math.min(36, (topH - 20) / 1);
+    // cars sit in a vertical list on the left, aligned with arrival order, in the top+side
+    const listY = 8;
+    const carH = Math.min(40, (vh - 16) / nn);
+    for (let i = 0; i < nn; i++) {
+      layoutCars.push({ i: i, x: cx, y: listY + i * carH, w: cw, h: carH - 4 });
+    }
+    layoutBtns = [];
+    for (const c of layoutCars) {
+      layoutBtns.push({ kind: "-", car: c.i, x: c.x + c.w - 56, y: c.y + 4, w: 24, h: c.h - 8 });
+      layoutBtns.push({ kind: "+", car: c.i, x: c.x + c.w - 28, y: c.y + 4, w: 24, h: c.h - 8 });
+    }
+  }
+
+  function carPos(carIndex, t) {
+    // t in [0,1] overall timeline. Each car moves in its window.
+    if (!result) {
+      const c = layoutCars[carIndex];
+      return { x: c.x + 8, y: c.y + 2, parked: false, out: false };
+    }
+    const nn = n();
+    const slot = function (spot) { // 1-based
+      if (spot > nn) {
+        const last = layoutSlots[nn - 1];
+        return { x: last.x + 10, y: last.y + last.h + 8 };
+      }
+      const s = layoutSlots[spot - 1];
+      return { x: s.x + 10, y: s.y + 2 };
+    };
+    const info = result.placed.find(function (p) { return p.car === carIndex; });
+    const failedThis = result.failed === carIndex;
+    const start = layoutCars[carIndex];
+    const startP = { x: start.x + 8, y: start.y + 2 };
+    const order = carIndex;
+    const dt = 1 / nn;
+    const t0 = order * dt * 0.92;
+    const t1 = t0 + dt * 1.05;
+    const u = Math.max(0, Math.min(1, (t - t0) / (t1 - t0)));
+    if (u <= 0) return { x: startP.x, y: startP.y, parked: false, out: false };
+    const dest = failedThis ? slot(nn + 1) : slot(info.spot);
+    const mid = { x: layoutSlots[0].x + 10, y: startP.y };
+    let x, y;
+    if (u < 0.35) {
+      const v = u / 0.35;
+      x = startP.x + (mid.x - startP.x) * v;
+      y = startP.y;
+    } else {
+      const v = (u - 0.35) / 0.65;
+      x = mid.x + (dest.x - mid.x) * v;
+      y = mid.y + (dest.y - mid.y) * v;
+    }
+    return { x: x, y: y, parked: !failedThis && u >= 1, out: failedThis && u >= 1 };
+  }
+
+  function go() {
+    if (running || won) return;
+    result = E.park(prefs);
+    running = true; animT = 0; failed = false; won = false;
+    document.getElementById("btn-go").disabled = true;
+    draw();
+  }
+
+  function finishAnim() {
+    running = false;
+    if (result.ok) {
+      won = true;
+      const last = result.placed[result.placed.length - 1];
+      const squeeze = last && last.bumped;
+      document.getElementById("win-title").textContent = squeeze ? "刚好挤进去" : "全部停进";
+      document.getElementById("win-sub").textContent = squeeze
+        ? "最后一辆偏好第 " + last.prefer + " 位，一路往前，停进了第 " + last.spot + " 位。"
+        : "n 辆车全部停进。这样的偏好序列就是一条停车函数。";
+      document.getElementById("btn-next").textContent = levelIndex >= 2 ? "再来一次" : "下一关";
+      document.getElementById("overlay").classList.add("show");
+    } else {
+      failed = true;
+      document.getElementById("hint").textContent = "第 " + (result.failed + 1) + " 辆开出了尽头。改改偏好，再放行。";
+      document.getElementById("btn-go").disabled = false;
+    }
+    draw();
+  }
+
+  function round(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawCarBody(x, y, w, h, color, label, pref, faded) {
+    ctx.save();
+    ctx.globalAlpha = faded ? 0.35 : 1;
+    round(x, y, w, h, 7);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = "#3a2a18";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#1a120c";
+    ctx.font = "600 12px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, x + 8, y + h / 2);
+    if (pref != null) {
+      ctx.font = "11px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.fillText("想停 " + pref, x + 40, y + h / 2);
+    }
+    ctx.restore();
+  }
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
+    ctx.fillStyle = "#0b0908";
+    ctx.fillRect(0, 0, vw, vh);
+
+    ctx.fillStyle = "#8a7d6e";
+    ctx.font = "11px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("进 →  到达顺序 / 偏好", 12, 4);
+
+    const nn = n();
+    if (layoutSlots.length) {
+      const st = layoutSlots[0];
+      const last = layoutSlots[nn - 1];
+      ctx.fillStyle = "#16120e";
+      ctx.fillRect(st.x - 6, st.y - 10, st.w + 12, last.y + last.h - st.y + 48);
+      ctx.strokeStyle = "#4a4036";
+      ctx.strokeRect(st.x - 6, st.y - 10, st.w + 12, last.y + last.h - st.y + 48);
+      ctx.fillStyle = "#8a7d6e";
+      ctx.font = "10px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("入口", st.x + st.w / 2, st.y - 22);
+      ctx.fillText("出口 ↓", last.x + last.w / 2, last.y + last.h + 22);
+    }
+
+    for (const s of layoutSlots) {
+      round(s.x, s.y, s.w, s.h, 6);
+      ctx.fillStyle = "#1c1814";
+      ctx.fill();
+      ctx.strokeStyle = "#3a322a";
+      ctx.stroke();
+      ctx.fillStyle = "#6a5a42";
+      ctx.font = "11px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(s.spot), s.x - 8, s.y + s.h / 2);
+    }
+
+    // queue cars or moving cars
+    const t = running || won || failed ? animT : 0;
+    for (let i = 0; i < nn; i++) {
+      const c = layoutCars[i];
+      const sel = !running && !won && !failed && selected === i;
+      if (sel) {
+        round(c.x - 2, c.y - 1, c.w + 4, c.h + 2, 8);
+        ctx.strokeStyle = "#e4c082";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      // +/- only when not running
+      if (!running && !won) {
+        for (const b of layoutBtns) if (b.car === i) {
+          round(b.x, b.y, b.w, b.h, 6);
+          ctx.fillStyle = "#2a2218";
+          ctx.fill();
+          ctx.strokeStyle = "#c4a06a";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = "#e4c082";
+          ctx.font = "16px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(b.kind, b.x + b.w / 2, b.y + b.h / 2 + 1);
+        }
+      }
+      ctx.fillStyle = "#d9cbb8";
+      ctx.font = "12px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      const moving = running || won || failed;
+      if (!moving) {
+        ctx.fillText((i + 1) + " 车  偏好 " + prefs[i], c.x + 6, c.y + c.h / 2);
+      } else {
+        ctx.fillStyle = "#6a5a42";
+        ctx.fillText((i + 1) + " 车", c.x + 6, c.y + c.h / 2);
+        const p = carPos(i, t);
+        const destW = layoutSlots[0].w - 20;
+        const destH = Math.min(28, layoutSlots[0].h - 4);
+        drawCarBody(p.x, p.y, destW, destH, COLORS[i % COLORS.length], (i + 1) + "车", prefs[i], p.out);
+      }
+    }
+  }
+
+  function eventPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  canvas.addEventListener("pointerdown", function (ev) {
+    ev.preventDefault();
+    if (running || won) return;
+    const p = eventPos(ev);
+    for (const b of layoutBtns) {
+      if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+        selected = b.car;
+        setPref(b.car, prefs[b.car] + (b.kind === "+" ? 1 : -1));
+        return;
+      }
+    }
+    for (const c of layoutCars) {
+      if (p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h) {
+        selected = c.i;
+        draw();
+        return;
+      }
+    }
+  });
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  document.getElementById("btn-go").addEventListener("click", go);
+  document.getElementById("btn-reset").addEventListener("click", function () { loadLevel(levelIndex); });
+  document.getElementById("btn-next").addEventListener("click", function () {
+    if (levelIndex >= E.LEVELS.length - 1) loadLevel(0);
+    else loadLevel(levelIndex + 1);
+  });
+  window.addEventListener("resize", function () { layoutAll(); draw(); });
+
+  function tick() {
+    if (running && result) {
+      animT = Math.min(1, animT + 0.012);
+      if (animT >= 1) finishAnim();
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  window.__test = {
+    setLevel: function (n) { loadLevel((n | 0) - 1); return this.getState(); },
+    setPrefs: function (arr) { prefs = arr.slice(); draw(); return this.getState(); },
+    applySolution: function () {
+      prefs = E.LEVELS[levelIndex].solution.slice();
+      draw();
+      return this.getState();
+    },
+    nudge: function (car, pref) { setPref(car, pref); return this.getState(); },
+    run: function (instant) {
+      go();
+      if (instant) { animT = 1; finishAnim(); }
+      return this.getState();
+    },
+    plusScreen: function (car) {
+      const b = layoutBtns.find(function (x) { return x.car === car && x.kind === "+"; });
+      return b ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : null;
+    },
+    minusScreen: function (car) {
+      const b = layoutBtns.find(function (x) { return x.car === car && x.kind === "-"; });
+      return b ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : null;
+    },
+    hideOverlay: function () { document.getElementById("overlay").classList.remove("show"); draw(); },
+    getState: function () {
+      const pr = result || E.park(prefs);
+      return {
+        level: levelIndex + 1, name: E.LEVELS[levelIndex].name, n: n(),
+        prefs: prefs.slice(), isPF: E.isPF(prefs),
+        running: running, won: won, failed: failed,
+        parkOk: pr.ok, failedCar: pr.failed, placed: pr.placed
+      };
+    }
+  };
+
+  loadLevel(0);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

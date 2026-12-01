@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>分锅不求和</title>
+<style>
+  :root {
+    --bg: #100e0c; --gold: #e4c082; --gold-dim: #b8945a;
+    --text: #d9cbb8; --muted: #8a7d6e; --line: #3a322a; --danger: #c45a3a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header, footer { flex: 0 0 auto; padding: 10px 16px; }
+  header { border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .title { font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    font-size: 20px; letter-spacing: 0.18em; color: var(--gold); font-weight: 600; }
+  .hud { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text); }
+  .hud b { color: var(--gold); font-weight: 600; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #0b0908; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+  footer { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid #5a4c3a; background: #241e18; color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; min-height: 40px; }
+  button:active { background: #2e261e; }
+  button.primary { border-color: var(--gold-dim); color: var(--gold); }
+  button.on { background: #2e261e; border-color: var(--gold-dim); color: var(--gold); }
+  #hint { flex: 1; font-size: 12px; color: var(--muted); min-width: 10em; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(8,6,4,0.55); pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #1c1712; border: 1px solid var(--gold-dim); border-radius: 14px;
+    padding: 28px 24px 22px; text-align: center; min-width: 240px; max-width: 320px;
+    box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+  .card h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: var(--gold);
+    font-family: "Songti SC", "Noto Serif SC", Georgia, serif; letter-spacing: 0.12em; }
+  .card p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">分锅不求和</div>
+    <div class="hud">
+      <span>模式 <b id="hud-mode">三锅</b></span>
+      <span>进来 <b id="hud-n">1</b></span>
+      <span>已放 <b id="hud-score">0</b></span>
+      <span>理论上限 <b id="hud-max">13</b></span>
+      <span>本局最佳 <b id="hud-best">0</b></span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <div class="card">
+        <h2 id="win-title">锅爆了</h2>
+        <p id="win-sub"></p>
+        <button class="primary" id="btn-again" type="button">再来一局</button>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <button id="btn-k2" type="button">两锅</button>
+    <button class="on" id="btn-k3" type="button">三锅</button>
+    <button id="btn-reset" type="button">重置</button>
+    <span id="hint">数字按 1、2、3… 进来。点一口锅放下。同一锅里不许出现 x+y=z（2x 也算）。</span>
+  </footer>
+</div>
+<script>
+// <engine>
+(function (root) {
+  function canAdd(set, x) {
+    const has = {};
+    for (let i = 0; i < set.length; i++) has[set[i]] = true;
+    if (has[2 * x]) return false;
+    if (x % 2 === 0 && has[x / 2]) return false;
+    for (let i = 0; i < set.length; i++) {
+      const y = set[i];
+      if (has[x + y]) return false;
+      if (x > y && has[x - y]) return false;
+    }
+    return true;
+  }
+
+  function dangerPots(pots, x) {
+    return pots.map(function (s) { return !canAdd(s, x); });
+  }
+
+  function canColor(n, k) {
+    const pots = [];
+    for (let i = 0; i < k; i++) pots.push([]);
+    function rec(x) {
+      if (x > n) return true;
+      for (let i = 0; i < k; i++) {
+        if (canAdd(pots[i], x)) {
+          pots[i].push(x);
+          if (rec(x + 1)) return true;
+          pots[i].pop();
+        }
+      }
+      return false;
+    }
+    return rec(1);
+  }
+
+  function schurMax(k, cap) {
+    let n = 1;
+    while (n <= cap && canColor(n, k)) n++;
+    return n - 1;
+  }
+
+  function findColoring(n, k) {
+    const pots = [];
+    for (let i = 0; i < k; i++) pots.push([]);
+    const assign = [];
+    function rec(x) {
+      if (x > n) return true;
+      for (let i = 0; i < k; i++) {
+        if (canAdd(pots[i], x)) {
+          pots[i].push(x);
+          assign[x] = i;
+          if (rec(x + 1)) return true;
+          pots[i].pop();
+        }
+      }
+      return false;
+    }
+    return rec(1) ? assign : null;
+  }
+
+  const MAX = { 2: 4, 3: 13 };
+  const SAMPLE = {
+    2: [0, 1, 1, 0],
+    3: [0, 1, 1, 0, 2, 2, 2, 2, 2, 0, 1, 1, 0]
+  };
+
+  root.SchurEngine = {
+    canAdd: canAdd, dangerPots: dangerPots, canColor: canColor,
+    schurMax: schurMax, findColoring: findColoring, MAX: MAX, SAMPLE: SAMPLE
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);
+// </engine>
+
+(function () {
+  const E = window.SchurEngine;
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const NAMES = { 2: "两锅", 3: "三锅" };
+  const POT_NAME = ["甲锅", "乙锅", "丙锅"];
+  let dpr = 1, vw = 0, vh = 0;
+  let k = 3, pots = [], incoming = 1, over = false, burst = false, won = false;
+  let best = { 2: 0, 3: 0 }, layout = [], flash = 0, pulse = 0, lastIllegal = -1;
+
+  function start(nk) {
+    if (nk) k = nk;
+    pots = [];
+    for (let i = 0; i < k; i++) pots.push([]);
+    incoming = 1; over = false; burst = false; won = false; flash = 0; lastIllegal = -1;
+    document.getElementById("overlay").classList.remove("show");
+    document.getElementById("btn-k2").classList.toggle("on", k === 2);
+    document.getElementById("btn-k3").classList.toggle("on", k === 3);
+    document.getElementById("hint").textContent = "点一口锅，放下进来的数字。发红的锅会爆：放进去会出现 x+y=z。";
+    hud();
+    layoutPots();
+    draw();
+  }
+
+  function hud() {
+    document.getElementById("hud-mode").textContent = NAMES[k];
+    document.getElementById("hud-n").textContent = over ? "—" : String(incoming);
+    document.getElementById("hud-score").textContent = String(score());
+    document.getElementById("hud-max").textContent = String(E.MAX[k]);
+    document.getElementById("hud-best").textContent = String(best[k]);
+  }
+
+  function score() {
+    let s = 0;
+    for (let i = 0; i < pots.length; i++) for (let j = 0; j < pots[i].length; j++) if (pots[i][j] > s) s = pots[i][j];
+    return s;
+  }
+
+  function dangers() { return over ? pots.map(function () { return true; }) : E.dangerPots(pots, incoming); }
+
+  function anyLegal() {
+    const d = dangers();
+    for (let i = 0; i < d.length; i++) if (!d[i]) return true;
+    return false;
+  }
+
+  function endRun(kind) {
+    if (over) return;
+    over = true;
+    const sc = score();
+    if (sc > best[k]) best[k] = sc;
+    const max = E.MAX[k];
+    const gap = max - sc;
+    won = sc >= max;
+    let title, sub;
+    if (won) {
+      title = "追平上限";
+      sub = "放到了 " + sc + "，这就是 " + NAMES[k] + " 的理论上限 S(" + k + ")=" + max + "。再来一局，看看手感还在不在。";
+    } else if (gap === 1) {
+      title = "就差一个";
+      sub = "放到 " + sc + "，上限是 " + max + "。只差 1 个数字。再来一局？";
+    } else if (kind === "burst") {
+      title = "锅爆了";
+      sub = "放到 " + sc + " 就停了（上限 " + max + "，还差 " + gap + "）。发红的锅里已经藏着一组 x+y=z。";
+    } else {
+      title = "无处可放";
+      sub = "放到 " + sc + "。下一号 " + incoming + " 无论进哪口锅都会爆。上限是 " + max + "，还差 " + gap + "。";
+    }
+    document.getElementById("win-title").textContent = title;
+    document.getElementById("win-sub").textContent = sub;
+    document.getElementById("overlay").classList.add("show");
+    hud();
+    draw();
+  }
+
+  function place(i) {
+    if (over) return { ok: false };
+    if (i < 0 || i >= k) return { ok: false };
+    if (!E.canAdd(pots[i], incoming)) {
+      burst = true; lastIllegal = i; flash = 1;
+      endRun("burst");
+      return { ok: false, burst: true, incoming: incoming };
+    }
+    pots[i].push(incoming);
+    pulse = 1;
+    if (incoming >= E.MAX[k]) {
+      incoming += 1;
+      endRun("max");
+      return { ok: true, won: true, score: score() };
+    }
+    incoming += 1;
+    hud();
+    if (!anyLegal()) endRun("stuck");
+    else { layoutPots(); draw(); }
+    return { ok: true, score: score(), incoming: incoming, over: over, won: won };
+  }
+
+  function layoutPots() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, r.width * dpr);
+    canvas.height = Math.max(1, r.height * dpr);
+    vw = r.width; vh = r.height;
+    const top = 86, gap = 12, pad = 16;
+    const availH = vh - top - 16;
+    const n = k;
+    const pw = Math.min(140, (vw - pad * 2 - gap * (n - 1)) / n);
+    const ph = Math.min(availH, 420);
+    const x0 = (vw - (n * pw + (n - 1) * gap)) / 2;
+    layout = [];
+    for (let i = 0; i < n; i++) {
+      layout.push({ i: i, x: x0 + i * (pw + gap), y: top, w: pw, h: ph });
+    }
+  }
+
+  function hitPot(x, y) {
+    for (const p of layout) {
+      if (x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) return p.i;
+    }
+    return -1;
+  }
+
+  function round(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
+    ctx.fillStyle = "#0b0908";
+    ctx.fillRect(0, 0, vw, vh);
+
+    const boxW = Math.min(vw - 24, 320);
+    round((vw - boxW) / 2, 10, boxW, 62, 12);
+    ctx.fillStyle = "#1a1510";
+    ctx.fill();
+    ctx.strokeStyle = "#6a5a42";
+    ctx.stroke();
+    ctx.fillStyle = "#8a7d6e";
+    ctx.font = "11px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(over ? "本局结束" : "正在进来", vw / 2, 16);
+    ctx.fillStyle = "#f0d8a8";
+    ctx.font = "700 28px \"Songti SC\", \"Noto Serif SC\", serif";
+    ctx.textBaseline = "middle";
+    ctx.fillText(over ? "—" : String(incoming), vw / 2, 48);
+
+    const d = dangers();
+    for (const p of layout) {
+      const danger = d[p.i];
+      const shake = (flash > 0 && lastIllegal === p.i) ? Math.sin(flash * 28) * 4 * flash : 0;
+      ctx.save();
+      ctx.translate(shake, 0);
+      round(p.x, p.y, p.w, p.h, 14);
+      ctx.fillStyle = danger ? "#2a1612" : "#1a1510";
+      ctx.fill();
+      ctx.strokeStyle = danger ? "#c45a3a" : "#c4a06a";
+      ctx.lineWidth = danger ? 2.4 : 1.6;
+      if (!danger && !over) {
+        ctx.shadowColor = "rgba(228,192,130,0.35)";
+        ctx.shadowBlur = 8;
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = danger ? "#e08a7a" : "#e4c082";
+      ctx.font = "13px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(POT_NAME[p.i], p.x + p.w / 2, p.y + 8);
+      if (danger && !over) {
+        ctx.font = "11px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+        ctx.fillText("会爆", p.x + p.w / 2, p.y + 24);
+      }
+      const nums = pots[p.i].slice();
+      const cols = 2;
+      const cw = (p.w - 20) / cols;
+      let y = p.y + (danger && !over ? 42 : 30);
+      ctx.font = "600 16px \"Songti SC\", \"Noto Serif SC\", serif";
+      ctx.textBaseline = "middle";
+      for (let i = 0; i < nums.length; i++) {
+        const cx = p.x + 10 + (i % cols) * cw;
+        const cy = y + Math.floor(i / cols) * 28;
+        round(cx, cy, cw - 6, 24, 6);
+        ctx.fillStyle = "#2a2218";
+        ctx.fill();
+        ctx.strokeStyle = "#8a6840";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = "#f0d8a8";
+        ctx.fillText(String(nums[i]), cx + (cw - 6) / 2, cy + 13);
+      }
+      if (!over && !danger) {
+        ctx.fillStyle = "rgba(228,192,130,0.55)";
+        ctx.font = "12px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+        ctx.textBaseline = "bottom";
+        ctx.fillText("点这里放下", p.x + p.w / 2, p.y + p.h - 10);
+      }
+      ctx.restore();
+    }
+  }
+
+  function eventPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+  canvas.addEventListener("pointerdown", function (ev) {
+    ev.preventDefault();
+    if (over) return;
+    const p = eventPos(ev);
+    const i = hitPot(p.x, p.y);
+    if (i >= 0) place(i);
+  });
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  document.getElementById("btn-k2").addEventListener("click", function () { start(2); });
+  document.getElementById("btn-k3").addEventListener("click", function () { start(3); });
+  document.getElementById("btn-reset").addEventListener("click", function () { start(k); });
+  document.getElementById("btn-again").addEventListener("click", function () { start(k); });
+  window.addEventListener("resize", function () { layoutPots(); draw(); });
+
+  function tick() {
+    let dirty = false;
+    if (flash > 0) { flash = Math.max(0, flash - 0.05); dirty = true; }
+    if (pulse > 0) { pulse = Math.max(0, pulse - 0.06); dirty = true; }
+    if (dirty) draw();
+    requestAnimationFrame(tick);
+  }
+
+  window.__test = {
+    setMode: function (nk) { start(nk | 0); return this.getState(); },
+    place: place,
+    playSequence: function (arr) {
+      start(k);
+      const steps = [];
+      for (let i = 0; i < arr.length; i++) {
+        steps.push(place(arr[i]));
+        if (over) break;
+      }
+      return { steps: steps, state: this.getState() };
+    },
+    playOptimal: function () {
+      start(k);
+      const seq = E.SAMPLE[k];
+      return this.playSequence(seq);
+    },
+    potScreen: function (i) {
+      const p = layout[i];
+      return p ? { x: p.x + p.w / 2, y: p.y + p.h / 2 } : null;
+    },
+    hideOverlay: function () { document.getElementById("overlay").classList.remove("show"); draw(); },
+    getState: function () {
+      return {
+        k: k, incoming: incoming, score: score(), max: E.MAX[k],
+        pots: pots.map(function (s) { return s.slice(); }),
+        danger: dangers(), over: over, burst: burst, won: won, best: best[k]
+      };
+    }
+  };
+
+  start(3);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

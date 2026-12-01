@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>果园种线</title>
+<style>
+  :root {
+    --bg: #100e0c; --gold: #e4c082; --gold-dim: #b8945a;
+    --text: #d9cbb8; --muted: #8a7d6e; --line: #3a322a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header, footer { flex: 0 0 auto; padding: 10px 16px; }
+  header { border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .title { font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    font-size: 20px; letter-spacing: 0.18em; color: var(--gold); font-weight: 600; }
+  .hud { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text); }
+  .hud b { color: var(--gold); font-weight: 600; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #0b0908; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+  footer { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid #5a4c3a; background: #241e18; color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; min-height: 40px; }
+  button:active { background: #2e261e; }
+  button.primary { border-color: var(--gold-dim); color: var(--gold); }
+  #hint { flex: 1; font-size: 12px; color: var(--muted); min-width: 10em; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(8,6,4,0.55); pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #1c1712; border: 1px solid var(--gold-dim); border-radius: 14px;
+    padding: 28px 24px 22px; text-align: center; min-width: 240px; max-width: 320px;
+    box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+  .card h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: var(--gold);
+    font-family: "Songti SC", "Noto Serif SC", Georgia, serif; letter-spacing: 0.12em; }
+  .card p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">果园种线</div>
+    <div class="hud">
+      <span>第 <b id="hud-level">1</b> / 3 关 · <b id="hud-n">7</b> 棵</span>
+      <span>恰好 3 棵一线 <b id="hud-lines">0</b> / 纪录 <b id="hud-rec">6</b></span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <div class="card">
+        <h2 id="win-title">追平纪录</h2>
+        <p id="win-sub"></p>
+        <button class="primary" id="btn-next" type="button">下一关</button>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <button id="btn-undo" type="button">撤销</button>
+    <button id="btn-reset" type="button">重置</button>
+    <span id="hint">点格子种树。目标是尽量多的「恰好三棵共线」，不是躲开共线。</span>
+  </footer>
+</div>
+<script>
+// <engine>
+(function (root) {
+  const GRID = 12;
+
+  function gcd(a, b) {
+    a = Math.abs(a); b = Math.abs(b);
+    while (b) { const t = a % b; a = b; b = t; }
+    return a || 1;
+  }
+
+  function lineKey(a, b) {
+    let dx = b.x - a.x, dy = b.y - a.y;
+    const g = gcd(dx, dy);
+    dx /= g; dy /= g;
+    if (dx < 0 || (dx === 0 && dy < 0)) { dx = -dx; dy = -dy; }
+    const c = dy * a.x - dx * a.y;
+    return dx + "," + dy + "," + c;
+  }
+
+  function onLine(a, b, c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) === 0;
+  }
+
+  function samePoint(a, b) { return a.x === b.x && a.y === b.y; }
+
+  function classify(pts) {
+    const n = pts.length, seen = {}, lines = [];
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const k = lineKey(pts[i], pts[j]);
+        if (seen[k]) continue;
+        const on = [i, j];
+        for (let t = 0; t < n; t++) if (t !== i && t !== j && onLine(pts[i], pts[j], pts[t])) on.push(t);
+        for (let a = 0; a < on.length; a++) {
+          for (let b = a + 1; b < on.length; b++) seen[lineKey(pts[on[a]], pts[on[b]])] = true;
+        }
+        lines.push({ idx: on, k: on.length });
+      }
+    }
+    const exact3 = lines.filter(function (L) { return L.k === 3; });
+    const more = lines.filter(function (L) { return L.k > 3; });
+    return { lines: lines, exact3: exact3, more: more, t3: exact3.length };
+  }
+
+  // n=7 record 6: right triangle + midpoints + centroid, scaled to 0..12
+  const REC7 = [
+    { x: 0, y: 0 }, { x: 12, y: 0 }, { x: 0, y: 12 },
+    { x: 6, y: 0 }, { x: 0, y: 6 }, { x: 6, y: 6 },
+    { x: 4, y: 4 }
+  ];
+  // n=9 record 10, scaled *3 from the (0..2, 0..4) puzzle config
+  const REC9 = [
+    { x: 3, y: 12 }, { x: 9, y: 12 }, { x: 6, y: 9 },
+    { x: 3, y: 6 }, { x: 6, y: 6 }, { x: 9, y: 6 },
+    { x: 6, y: 3 }, { x: 3, y: 0 }, { x: 9, y: 0 }
+  ];
+  // n=10 record 12: REC9 plus the intersection (4,12) shifted +3
+  const REC10 = REC9.concat([{ x: 7, y: 12 }]);
+
+  const LEVELS = [
+    { id: 1, n: 7, record: 6, rec: REC7, name: "七棵" },
+    { id: 2, n: 9, record: 10, rec: REC9, name: "九棵" },
+    { id: 3, n: 10, record: 12, rec: REC10, name: "十棵" }
+  ];
+
+  const OEIS_A003035 = [0, 0, 1, 1, 2, 4, 6, 7, 10, 12, 16, 19, 22, 26, 31, 37];
+
+  root.OrchardEngine = {
+    GRID: GRID, LEVELS: LEVELS, OEIS_A003035: OEIS_A003035,
+    classify: classify, lineKey: lineKey, onLine: onLine, samePoint: samePoint,
+    REC7: REC7, REC9: REC9, REC10: REC10
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);
+// </engine>
+
+(function () {
+  const E = window.OrchardEngine;
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  let dpr = 1, vw = 0, vh = 0, cam = { x: 0, y: 0, s: 1, ox: 0, oy: 0, cell: 20 };
+  let levelIndex = 0, trees = [], won = false, hover = null, drag = null;
+  let flashes = [], lastT3 = 0, ghost = null;
+
+  function loadLevel(i) {
+    levelIndex = i;
+    trees = []; won = false; hover = null; drag = null; flashes = []; lastT3 = 0; ghost = null;
+    document.getElementById("overlay").classList.remove("show");
+    const lv = E.LEVELS[i];
+    document.getElementById("hud-level").textContent = String(i + 1);
+    document.getElementById("hud-n").textContent = String(lv.n);
+    document.getElementById("hud-rec").textContent = String(lv.record);
+    document.getElementById("hud-lines").textContent = "0";
+    document.getElementById("hint").textContent = "种 " + lv.n + " 棵树，追上纪录 " + lv.record + " 条恰好三点一线。四点一线不计分。";
+    layout();
+    draw();
+  }
+
+  function layout() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, r.width * dpr);
+    canvas.height = Math.max(1, r.height * dpr);
+    vw = r.width; vh = r.height;
+    const pad = 22;
+    const cell = Math.min((vw - pad * 2) / E.GRID, (vh - pad * 2) / E.GRID);
+    const gw = cell * E.GRID, gh = cell * E.GRID;
+    cam = { x: (vw - gw) / 2, y: (vh - gh) / 2, s: cell, cell: cell };
+  }
+
+  function toScreen(p) { return { x: cam.x + p.x * cam.s, y: cam.y + (E.GRID - p.y) * cam.s }; }
+  function toGrid(p) {
+    const gx = (p.x - cam.x) / cam.s;
+    const gy = E.GRID - (p.y - cam.y) / cam.s;
+    return { x: gx, y: gy };
+  }
+  function snapPt(p, assist) {
+    let x = Math.round(p.x), y = Math.round(p.y);
+    x = Math.max(0, Math.min(E.GRID, x));
+    y = Math.max(0, Math.min(E.GRID, y));
+    let best = { x: x, y: y };
+    if (assist && trees.length >= 2) {
+      // snap to a nearby grid point that lies on a 2-point line, if closer in screen and within 0.55 of the raw pointer
+      let bestD = 0.55;
+      const raw = p;
+      for (let i = 0; i < trees.length; i++) {
+        for (let j = i + 1; j < trees.length; j++) {
+          const a = trees[i], b = trees[j];
+          const dx = b.x - a.x, dy = b.y - a.y;
+          // candidate grid points on the line near the pointer
+          for (let t = 0; t <= E.GRID; t++) {
+            // walk bounding box
+          }
+          // project raw onto the line, then snap to integer points on the line
+          const len2 = dx * dx + dy * dy;
+          if (len2 === 0) continue;
+          const t = ((raw.x - a.x) * dx + (raw.y - a.y) * dy) / len2;
+          const qx = a.x + t * dx, qy = a.y + t * dy;
+          // nearest integer point on the line within 1.2 of q
+          for (let ix = Math.floor(qx) - 1; ix <= Math.ceil(qx) + 1; ix++) {
+            for (let iy = Math.floor(qy) - 1; iy <= Math.ceil(qy) + 1; iy++) {
+              if (ix < 0 || iy < 0 || ix > E.GRID || iy > E.GRID) continue;
+              if ((b.x - a.x) * (iy - a.y) - (b.y - a.y) * (ix - a.x) !== 0) continue;
+              const d = Math.hypot(ix - raw.x, iy - raw.y);
+              if (d < bestD && !trees.some(function (tr) { return tr.x === ix && tr.y === iy; })) {
+                bestD = d; best = { x: ix, y: iy, assist: true };
+              }
+            }
+          }
+        }
+      }
+    }
+    if (trees.some(function (tr) { return tr.x === best.x && tr.y === best.y; })) return null;
+    if (best.x < 0 || best.y < 0 || best.x > E.GRID || best.y > E.GRID) return null;
+    return best;
+  }
+
+  function cls() { return E.classify(trees); }
+
+  function hud() {
+    document.getElementById("hud-lines").textContent = String(cls().t3);
+  }
+
+  function tryWin() {
+    const lv = E.LEVELS[levelIndex];
+    const t3 = cls().t3;
+    if (!won && trees.length === lv.n && t3 >= lv.record) {
+      won = true;
+      document.getElementById("win-title").textContent = "追平纪录";
+      document.getElementById("win-sub").textContent = lv.n + " 棵树，恰好三点一线 " + t3 + " 条（纪录 t₃(" + lv.n + ")=" + lv.record + "）。";
+      document.getElementById("btn-next").textContent = levelIndex >= 2 ? "再来一次" : "下一关";
+      document.getElementById("overlay").classList.add("show");
+    }
+  }
+
+  function placeAt(pt) {
+    const lv = E.LEVELS[levelIndex];
+    if (won) return null;
+    if (trees.length >= lv.n) return { ok: false, why: "full" };
+    if (!pt || trees.some(function (t) { return t.x === pt.x && t.y === pt.y; })) return { ok: false, why: "occupied" };
+    const before = cls().t3;
+    trees.push({ x: pt.x, y: pt.y });
+    const after = cls();
+    if (after.t3 > before) {
+      flashes.push({ t: 1, lines: after.exact3.slice() });
+    }
+    lastT3 = after.t3;
+    hud();
+    tryWin();
+    draw();
+    return { ok: true, t3: after.t3, n: trees.length };
+  }
+
+  function undo() {
+    if (won || !trees.length) return;
+    trees.pop();
+    hud();
+    draw();
+  }
+
+  function hitTree(g) {
+    let best = -1, bd = 0.45;
+    for (let i = 0; i < trees.length; i++) {
+      const d = Math.hypot(trees[i].x - g.x, trees[i].y - g.y);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
+    ctx.fillStyle = "#0b0908";
+    ctx.fillRect(0, 0, vw, vh);
+
+    // grid
+    for (let i = 0; i <= E.GRID; i++) {
+      for (let j = 0; j <= E.GRID; j++) {
+        const s = toScreen({ x: i, y: j });
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 1.6, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(228,192,130,0.22)";
+        ctx.fill();
+      }
+    }
+    // border
+    const a = toScreen({ x: 0, y: 0 }), b = toScreen({ x: E.GRID, y: E.GRID });
+    ctx.strokeStyle = "#3a322a";
+    ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+
+    const C = cls();
+    function drawLine(L, color, width, alpha, dash) {
+      const pts = L.idx.map(function (i) { return toScreen(trees[i]); });
+      let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+      for (const p of pts) {
+        if (p.x < minx) minx = p.x; if (p.y < miny) miny = p.y;
+        if (p.x > maxx) maxx = p.x; if (p.y > maxy) maxy = p.y;
+      }
+      // extend a bit
+      const p0 = toScreen(trees[L.idx[0]]), p1 = toScreen(trees[L.idx[1]]);
+      const dx = p1.x - p0.x, dy = p1.y - p0.y, len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      // find extremes along the direction
+      let tmin = 0, tmax = 0, o = p0;
+      for (const p of pts) {
+        const t = (p.x - o.x) * ux + (p.y - o.y) * uy;
+        if (t < tmin) tmin = t; if (t > tmax) tmax = t;
+      }
+      const pad = 10;
+      ctx.beginPath();
+      ctx.moveTo(o.x + ux * (tmin - pad), o.y + uy * (tmin - pad));
+      ctx.lineTo(o.x + ux * (tmax + pad), o.y + uy * (tmax + pad));
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = alpha == null ? 1 : alpha;
+      ctx.lineWidth = width;
+      if (dash) ctx.setLineDash(dash); else ctx.setLineDash([]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+
+    for (const L of C.more) drawLine(L, "rgba(180,80,70,0.7)", 1.6, 0.7, [5, 4]);
+    for (const L of C.exact3) drawLine(L, "#e4c082", 2.2, 0.9);
+    for (const f of flashes) {
+      for (const L of f.lines) drawLine(L, "rgba(255,230,160,1)", 4 * f.t, f.t);
+    }
+
+    if (ghost) {
+      // preview line if this would complete a 3
+      const trial = trees.concat([ghost]);
+      const Tc = E.classify(trial);
+      for (const L of Tc.exact3) {
+        if (L.idx.indexOf(trial.length - 1) >= 0) {
+          const idx = L.idx.filter(function (i) { return i < trees.length; }).concat();
+          // draw preview through ghost
+          const pts = L.idx.map(function (i) { return toScreen(trial[i]); });
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.strokeStyle = "rgba(180,220,140,0.85)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      const s = toScreen(ghost);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(180,220,140,0.35)";
+      ctx.fill();
+      ctx.strokeStyle = "#b4dc8c";
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < trees.length; i++) {
+      const s = toScreen(trees[i]);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 9, 0, Math.PI * 2);
+      const g = ctx.createRadialGradient(s.x - 2, s.y - 2, 0, s.x, s.y, 9);
+      g.addColorStop(0, "#e8d8a0");
+      g.addColorStop(1, "#6a8a48");
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = "#f0e0b0";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+  }
+
+  function eventPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  canvas.addEventListener("pointerdown", function (ev) {
+    ev.preventDefault();
+    try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+    const p = eventPos(ev);
+    const g = toGrid(p);
+    const hi = hitTree(g);
+    if (hi >= 0) {
+      drag = { id: ev.pointerId, i: hi, moved: false };
+      return;
+    }
+    drag = { id: ev.pointerId, i: -1, moved: false, g: g };
+    ghost = snapPt(g, true);
+    draw();
+  });
+  canvas.addEventListener("pointermove", function (ev) {
+    if (!drag || drag.id !== ev.pointerId) {
+      ghost = snapPt(toGrid(eventPos(ev)), true);
+      draw();
+      return;
+    }
+    const g = toGrid(eventPos(ev));
+    drag.moved = true;
+    if (drag.i >= 0 && !won) {
+      const pt = snapPt(g, true);
+      if (pt) { trees[drag.i].x = pt.x; trees[drag.i].y = pt.y; hud(); tryWin(); }
+    } else {
+      ghost = snapPt(g, true);
+    }
+    draw();
+  });
+  function endPointer(ev) {
+    if (!drag || drag.id !== ev.pointerId) return;
+    const g = toGrid(eventPos(ev));
+    if (drag.i < 0 && !drag.moved) {
+      const pt = snapPt(g, true);
+      if (pt) placeAt(pt);
+    } else if (drag.i < 0 && drag.moved && ghost) {
+      placeAt(ghost);
+    }
+    drag = null;
+    ghost = null;
+    try { canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
+    draw();
+  }
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  document.getElementById("btn-undo").addEventListener("click", undo);
+  document.getElementById("btn-reset").addEventListener("click", function () { loadLevel(levelIndex); });
+  document.getElementById("btn-next").addEventListener("click", function () {
+    if (levelIndex >= E.LEVELS.length - 1) loadLevel(0);
+    else loadLevel(levelIndex + 1);
+  });
+  window.addEventListener("resize", function () { layout(); draw(); });
+
+  function tick() {
+    let dirty = false;
+    for (let i = flashes.length - 1; i >= 0; i--) {
+      flashes[i].t -= 0.04;
+      if (flashes[i].t <= 0) flashes.splice(i, 1);
+      dirty = true;
+    }
+    if (dirty) draw();
+    requestAnimationFrame(tick);
+  }
+
+  window.__test = {
+    setLevel: function (n) { loadLevel((n | 0) - 1); return this.getState(); },
+    placeAt: function (x, y) { return placeAt({ x: x, y: y }); },
+    placeRecord: function () {
+      const rec = E.LEVELS[levelIndex].rec;
+      trees = rec.map(function (p) { return { x: p.x, y: p.y }; });
+      hud();
+      tryWin();
+      document.getElementById("overlay").classList.remove("show");
+      draw();
+      return this.getState();
+    },
+    gridToScreen: function (x, y) { return toScreen({ x: x, y: y }); },
+    hideOverlay: function () { document.getElementById("overlay").classList.remove("show"); draw(); },
+    getState: function () {
+      const lv = E.LEVELS[levelIndex];
+      const C = cls();
+      return {
+        level: levelIndex + 1, n: lv.n, record: lv.record,
+        placed: trees.length, trees: trees.map(function (t) { return { x: t.x, y: t.y }; }),
+        t3: C.t3, more: C.more.length, won: won
+      };
+    }
+  };
+
+  loadLevel(0);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
