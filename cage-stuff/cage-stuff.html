@@ -1,0 +1,1393 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>鸡兔塞笼</title>
+<style>
+  :root {
+    --ink: #1c1220;
+    --yellow: #ffe14a;
+    --pink: #ff3d7a;
+    --blue: #2eb6ff;
+    --lime: #7cff3a;
+    --orange: #ff8a1a;
+    --paper: #fff8e8;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #ffd83a; color: var(--ink);
+    font-family: "Trebuchet MS", "PingFang SC", "Noto Sans SC", system-ui, sans-serif; font-weight: 800;
+    overflow: hidden; user-select: none; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header { flex: 0 0 auto; background: #fff; border-bottom: 4px solid var(--ink); padding: 8px 10px 8px 12px; }
+  .title { font-size: 20px; letter-spacing: 0.06em; }
+  .title em { color: var(--pink); font-style: normal; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  .pill { background: var(--paper); border: 3px solid var(--ink); border-radius: 12px; padding: 4px 8px; font-size: 14px; }
+  .pill b { color: var(--pink); }
+  #counts { font-size: 16px; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #6ed4ff; }
+  #game { position: absolute; inset: 0; }
+  #game canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #btn-deliver {
+    position: absolute; right: 10px; top: 10px; z-index: 3;
+    appearance: none; border: 3px solid var(--ink); background: var(--lime);
+    color: var(--ink); border-radius: 16px; padding: 10px 14px; font-size: 18px; font-weight: 800;
+    min-height: 48px; min-width: 72px; box-shadow: 0 4px 0 var(--ink); cursor: pointer;
+  }
+  #btn-deliver:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
+  #btn-deliver.charging { background: var(--orange); }
+  #deliver-ring { position: absolute; right: 14px; top: 8px; width: 54px; height: 54px; pointer-events: none; display: none; z-index: 4; }
+  #tray {
+    flex: 0 0 auto; background: #fff; border-top: 4px solid var(--ink);
+    display: flex; gap: 10px; padding: 10px 12px 14px; align-items: stretch;
+  }
+  .stuff {
+    flex: 1; appearance: none; border: 4px solid var(--ink); border-radius: 20px;
+    min-height: 92px; font-size: 22px; font-weight: 800; cursor: pointer;
+    box-shadow: 0 5px 0 var(--ink); color: var(--ink);
+  }
+  .stuff:active, .stuff.held { transform: translateY(3px); box-shadow: 0 2px 0 var(--ink); }
+  #btn-chick { background: var(--yellow); }
+  #btn-rab { background: #ffb7d5; }
+  #btn-swap, #btn-mute, header button.tiny {
+    appearance: none; border: 3px solid var(--ink); background: var(--yellow);
+    border-radius: 12px; padding: 4px 10px; font-size: 14px; font-weight: 800;
+    min-height: 40px; box-shadow: 0 3px 0 var(--ink); cursor: pointer; color: var(--ink);
+  }
+  #btn-swap:disabled, #btn-swap.grey {
+    background: #c8c2c6; color: #5a5458; box-shadow: none; transform: none; cursor: default; opacity: 0.7;
+  }
+  #hint-finger {
+    position: absolute; pointer-events: none; z-index: 5; display: none;
+    font-size: 42px; filter: drop-shadow(2px 2px 0 #1c1220);
+    animation: jab 0.7s ease-in-out infinite;
+  }
+  @keyframes jab { 50% { transform: translateY(10px) rotate(-12deg); } }
+  #overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(28,18,32,0.45); pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 8;
+  }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #fff; border: 4px solid var(--ink); border-radius: 22px; padding: 22px 18px 16px;
+    text-align: center; width: min(320px, 86%); box-shadow: 8px 8px 0 var(--ink); }
+  .card h2 { margin: 0 0 6px; font-size: 28px; }
+  .card .stars { font-size: 34px; letter-spacing: 0.08em; margin: 0 0 8px; color: #e0a000; }
+  .card .flavor { margin: 0 0 8px; font-size: 16px; }
+  .card .bonus { margin: 0 0 10px; font-size: 20px; color: var(--pink); }
+  .card button { appearance: none; border: 3px solid var(--ink); background: var(--pink); color: #fff;
+    border-radius: 14px; padding: 8px 16px; font-size: 16px; font-weight: 800; min-height: 44px;
+    box-shadow: 0 4px 0 var(--ink); cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">鸡兔塞笼 <em>CAGE STUFF</em></div>
+    <div class="row">
+      <span class="pill" id="order">订单：3 头 8 脚</span>
+      <span class="pill" id="counts">头 <b>0/3</b>　脚 <b>0/8</b></span>
+      <span class="pill" id="progress">第 1/2 单</span>
+      <button type="button" id="btn-swap" disabled>互变 ×2</button>
+      <button type="button" id="btn-mute" class="tiny">声效 开</button>
+    </div>
+  </header>
+  <div id="stage">
+    <div id="game"></div>
+    <button type="button" id="btn-deliver">交货</button>
+    <canvas id="deliver-ring" width="108" height="108"></canvas>
+    <div id="hint-finger">👆</div>
+    <div id="overlay">
+      <div class="card">
+        <h2 id="card-title">正好！</h2>
+        <div class="stars" id="card-stars">★★★</div>
+        <p class="flavor" id="card-flavor"></p>
+        <p class="bonus" id="card-bonus"></p>
+        <button type="button" id="btn-next">下一单</button>
+      </div>
+    </div>
+  </div>
+  <div id="tray">
+    <button type="button" class="stuff" id="btn-chick">小鸡<br><small>1头2脚</small></button>
+    <button type="button" class="stuff" id="btn-rab">大兔<br><small>1头4脚</small></button>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+<script>
+
+(function () {
+  "use strict";
+
+  const CONFIG = {
+    orders: [
+      { heads: 3, feet: 8, swaps: 2 },
+      { heads: 8, feet: 22, swaps: 4 }
+    ],
+    chickenSpace: 1.0,
+    rabbitSpace: 1.5,
+    swapExtra: 0.5,
+    swapExtraDecay: 1.1,
+    dangerAt: 20,
+    aboutToBurstAt: 10,
+    burstAt: 0,
+    slowMoSec: 0.8,
+    slowMoScale: 0.3,
+    timeDecayPerSec: 2.2,
+    chickenRestless: 0.35,
+    rabbitRestless: 1.15,
+    pressGains: [22, 11, 5, 2],
+    pressRecoverSec: 0.9,
+    pressDecayPerSec: 28,
+    holdStuffMs: 250,
+    deliverLongPress: false,
+    deliverLongPressMs: 500,
+    clutchTrigger: 20,
+    clutchWindowSec: 1.5,
+    swapCooldownMs: 450,
+    hintGlowSec: 5,
+    pokeHitScale: 1.6,
+    justBurstSec: 1.6,
+    useImageAssets: false,
+    assetPath: "assets/",
+    muted: false,
+    bulgeVisual: 0.012,
+    loadVisual: 0.018
+  };
+
+  // Every drawable part is listed here. Place same-name PNGs in CONFIG.assetPath
+  // and set CONFIG.useImageAssets = true to swap in final art (no logic changes).
+  const ASSETS = {
+    chicken: {
+      body:  { key: "chicken_body",  file: "chicken_body.png",  originX: 0.50, originY: 0.55, w: 128, h: 128 },
+      head:  { key: "chicken_head",  file: "chicken_head.png",  originX: 0.45, originY: 0.75, w: 96,  h: 96 },
+      comb:  { key: "chicken_comb",  file: "chicken_comb.png",  originX: 0.50, originY: 1.00, w: 48,  h: 44 },
+      beak:  { key: "chicken_beak",  file: "chicken_beak.png",  originX: 0.00, originY: 0.50, w: 44,  h: 28 },
+      eye:   { key: "chicken_eye",   file: "chicken_eye.png",   originX: 0.50, originY: 0.50, w: 28,  h: 28 },
+      leg_fl:{ key: "chicken_leg_fl",file: "chicken_leg_fl.png",originX: 0.50, originY: 0.00, w: 40,  h: 64 },
+      leg_fr:{ key: "chicken_leg_fr",file: "chicken_leg_fr.png",originX: 0.50, originY: 0.00, w: 40,  h: 64 }
+    },
+    rabbit: {
+      body:  { key: "rabbit_body",   file: "rabbit_body.png",   originX: 0.50, originY: 0.50, w: 140, h: 120 },
+      head:  { key: "rabbit_head",   file: "rabbit_head.png",   originX: 0.50, originY: 0.75, w: 96,  h: 96 },
+      ear_l: { key: "rabbit_ear_l",  file: "rabbit_ear_l.png",  originX: 0.50, originY: 1.00, w: 36,  h: 92 },
+      ear_r: { key: "rabbit_ear_r",  file: "rabbit_ear_r.png",  originX: 0.50, originY: 1.00, w: 36,  h: 92 },
+      eye:   { key: "rabbit_eye",    file: "rabbit_eye.png",    originX: 0.50, originY: 0.50, w: 28,  h: 28 },
+      nose:  { key: "rabbit_nose",   file: "rabbit_nose.png",   originX: 0.50, originY: 0.50, w: 22,  h: 16 },
+      tail:  { key: "rabbit_tail",   file: "rabbit_tail.png",   originX: 0.50, originY: 0.50, w: 28,  h: 28 },
+      leg_fl:{ key: "rabbit_leg_fl", file: "rabbit_leg_fl.png", originX: 0.50, originY: 0.10, w: 40,  h: 56 },
+      leg_fr:{ key: "rabbit_leg_fr", file: "rabbit_leg_fr.png", originX: 0.50, originY: 0.10, w: 40,  h: 56 },
+      leg_bl:{ key: "rabbit_leg_bl", file: "rabbit_leg_bl.png", originX: 0.50, originY: 0.00, w: 40,  h: 64 },
+      leg_br:{ key: "rabbit_leg_br", file: "rabbit_leg_br.png", originX: 0.50, originY: 0.00, w: 40,  h: 64 }
+    },
+    cage: {
+      back:  { key: "cage_back",  file: "cage_back.png",  originX: 0.50, originY: 0.50, w: 320, h: 260 },
+      bar:   { key: "cage_bar",   file: "cage_bar.png",   originX: 0.50, originY: 0.00, w: 18,  h: 240 },
+      frame: { key: "cage_frame", file: "cage_frame.png", originX: 0.50, originY: 0.50, w: 340, h: 280 }
+    },
+    customer: {
+      body:  { key: "customer_body", file: "customer_body.png", originX: 0.50, originY: 0.15, w: 110, h: 140 },
+      head:  { key: "customer_head", file: "customer_head.png", originX: 0.50, originY: 0.85, w: 88,  h: 88 },
+      arm_l: { key: "customer_arm_l",file: "customer_arm_l.png",originX: 0.80, originY: 0.15, w: 36,  h: 80 },
+      arm_r: { key: "customer_arm_r",file: "customer_arm_r.png",originX: 0.20, originY: 0.15, w: 36,  h: 80 }
+    }
+  };
+
+  function eachPart(cb) {
+    Object.keys(ASSETS).forEach(function (group) {
+      Object.keys(ASSETS[group]).forEach(function (part) {
+        cb(ASSETS[group][part], group, part);
+      });
+    });
+  }
+
+  let game, scene;
+  let orderIndex = 0;
+  let phase = "play"; // play | slowmo | card | done
+  let animals = [];
+  let nextId = 1;
+  let swapsLeft = 0;
+  let swapCool = 0;
+  let swapExtraAmt = 0;
+  let timeAcc = 0;
+  let pressBonus = 0;
+  let pressLevel = 0;
+  let lastPressAt = -99;
+  let clutchTriggered = false;
+  let clutchOpen = false;
+  let clutchTimer = 0;
+  let clutchAwarded = false;
+  let justBurst = 0;
+  let slowMo = 0;
+  let orderStartedAt = 0;
+  let lockedResult = null;
+  let stuffingHold = false;
+  let holdKind = null;
+  let holdTimer = null;
+  let pressHeld = false;
+  let firstStuffed = false;
+  let firstPokeHinted = false;
+  let swapUsedEver = false;
+  let glowTimer = 0;
+  let cageSquash = { x: 1, y: 1 };
+  let cagePunch = 0;
+  let squeezePulse = 0;
+  let cracked = false;
+
+  let cageRoot, animalsLayer, barsLayer, pokeLayer, fxLayer, crackG;
+  let customer, cageGeom;
+  let popped = [];
+  let feathers = [];
+
+  const $ = function (id) { return document.getElementById(id); };
+
+  function currentOrder() { return CONFIG.orders[orderIndex]; }
+
+  function live() { return animals.filter(function (a) { return a.state !== "escaped"; }); }
+
+  function loadValue() {
+    let L = 0;
+    live().forEach(function (a) {
+      L += a.kind === "r" ? CONFIG.rabbitSpace : CONFIG.chickenSpace;
+    });
+    return L + swapExtraAmt;
+  }
+
+  function counts() {
+    let h = 0, f = 0;
+    live().forEach(function (a) {
+      h += 1;
+      f += a.kind === "r" ? 4 : 2;
+    });
+    return { heads: h, feet: f };
+  }
+
+  function stability() {
+    return 100 - loadValue() - timeAcc + pressBonus;
+  }
+
+  function playBeep(kind) {
+    if (CONFIG.muted) return;
+    try {
+      const ac = playBeep.ac || (playBeep.ac = new (window.AudioContext || window.webkitAudioContext)());
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      o.connect(g); g.connect(ac.destination);
+      const now = ac.currentTime;
+      const map = { stuff: [180, 0.08], pop: [320, 0.06], swap: [420, 0.12], poke: [260, 0.07], burst: [90, 0.35], ok: [520, 0.15], bad: [140, 0.2], creak: [110, 0.1] };
+      const m = map[kind] || [200, 0.08];
+      o.frequency.value = m[0];
+      o.type = kind === "burst" ? "sawtooth" : "square";
+      g.gain.setValueAtTime(0.07, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + m[1]);
+      o.start(now); o.stop(now + m[1] + 0.02);
+    } catch (e) { /* ignore */ }
+    if (!CONFIG.muted && navigator.vibrate) {
+      try { navigator.vibrate(kind === "burst" ? 80 : kind === "pop" ? 18 : 12); } catch (e) { /* ignore */ }
+    }
+  }
+
+  // ---------- placeholder textures ----------
+  function strokeFill(g, line) {
+    g.lineStyle(line || 4, 0x1c1220, 1);
+  }
+
+  function generatePlaceholders(scn) {
+    const g = scn.make.graphics({ x: 0, y: 0, add: false });
+    function bake(key, w, h, draw) {
+      if (scn.textures.exists(key) && CONFIG.useImageAssets) return;
+      g.clear();
+      draw(g, w, h);
+      g.generateTexture(key, w, h);
+    }
+
+    bake("chicken_body", 128, 128, function (g, w, h) {
+      strokeFill(g, 5);
+      g.fillStyle(0xffd000, 1);
+      g.fillEllipse(64, 70, 108, 86);
+      g.strokeEllipse(64, 70, 108, 86);
+      g.fillStyle(0xffe97a, 1);
+      g.fillEllipse(50, 74, 36, 24);
+      g.fillStyle(0xffd000, 1);
+      g.fillEllipse(96, 62, 36, 28);
+      g.strokeEllipse(96, 62, 36, 28);
+    });
+    bake("chicken_head", 96, 96, function (g) {
+      strokeFill(g, 5);
+      g.fillStyle(0xffd000, 1);
+      g.fillEllipse(44, 54, 72, 68);
+      g.strokeEllipse(44, 54, 72, 68);
+      g.fillStyle(0xff8aa0, 1);
+      g.fillEllipse(30, 68, 16, 10);
+    });
+    bake("chicken_comb", 48, 44, function (g) {
+      strokeFill(g, 4);
+      g.fillStyle(0xff3d7a, 1);
+      g.beginPath();
+      g.moveTo(6, 40); g.lineTo(10, 10); g.lineTo(18, 28);
+      g.lineTo(24, 4); g.lineTo(32, 28); g.lineTo(38, 12);
+      g.lineTo(42, 40); g.closePath(); g.fillPath(); g.strokePath();
+    });
+    bake("chicken_beak", 44, 28, function (g) {
+      strokeFill(g, 4);
+      g.fillStyle(0xff8a1a, 1);
+      g.beginPath();
+      g.moveTo(2, 6); g.lineTo(40, 14); g.lineTo(2, 22);
+      g.closePath(); g.fillPath(); g.strokePath();
+    });
+    bake("chicken_eye", 28, 28, function (g) {
+      strokeFill(g, 3);
+      g.fillStyle(0xffffff, 1);
+      g.fillEllipse(14, 14, 22, 22);
+      g.strokeEllipse(14, 14, 22, 22);
+      g.fillStyle(0x1c1220, 1);
+      g.fillEllipse(16, 14, 8, 8);
+      g.fillStyle(0xffffff, 1);
+      g.fillEllipse(18, 12, 3, 3);
+    });
+    function chickLeg(g) {
+      strokeFill(g, 4);
+      g.fillStyle(0xff8a1a, 1);
+      g.fillRoundedRect(16, 2, 8, 40, 3);
+      g.strokeRect(16, 2, 8, 40);
+      g.beginPath();
+      g.moveTo(8, 48); g.lineTo(20, 40); g.lineTo(20, 52);
+      g.moveTo(20, 40); g.lineTo(32, 50);
+      g.strokePath();
+    }
+    bake("chicken_leg_fl", 40, 64, chickLeg);
+    bake("chicken_leg_fr", 40, 64, chickLeg);
+
+    bake("rabbit_body", 140, 120, function (g) {
+      strokeFill(g, 5);
+      g.fillStyle(0xffe8f0, 1);
+      g.fillEllipse(70, 62, 124, 96);
+      g.strokeEllipse(70, 62, 124, 96);
+      g.fillStyle(0xffffff, 1);
+      g.fillEllipse(70, 78, 54, 36);
+    });
+    bake("rabbit_head", 96, 96, function (g) {
+      strokeFill(g, 5);
+      g.fillStyle(0xffe8f0, 1);
+      g.fillEllipse(48, 56, 76, 70);
+      g.strokeEllipse(48, 56, 76, 70);
+      g.fillStyle(0xff9ec8, 1);
+      g.fillEllipse(36, 70, 14, 9);
+      g.fillEllipse(60, 70, 14, 9);
+    });
+    function ear(g, flip) {
+      strokeFill(g, 4);
+      g.fillStyle(0xffe8f0, 1);
+      g.fillEllipse(18, 52, 26, 84);
+      g.strokeEllipse(18, 52, 26, 84);
+      g.fillStyle(0xff9ec8, 1);
+      g.fillEllipse(18, 56, 12, 56);
+    }
+    bake("rabbit_ear_l", 36, 92, ear);
+    bake("rabbit_ear_r", 36, 92, ear);
+    bake("rabbit_eye", 28, 28, function (g) {
+      strokeFill(g, 3);
+      g.fillStyle(0xffffff, 1);
+      g.fillEllipse(14, 14, 22, 22);
+      g.strokeEllipse(14, 14, 22, 22);
+      g.fillStyle(0x1c1220, 1);
+      g.fillEllipse(15, 15, 8, 8);
+    });
+    bake("rabbit_nose", 22, 16, function (g) {
+      g.fillStyle(0xff3d7a, 1);
+      g.fillEllipse(11, 8, 16, 12);
+      g.lineStyle(2, 0x1c1220, 1);
+      g.strokeEllipse(11, 8, 16, 12);
+    });
+    bake("rabbit_tail", 28, 28, function (g) {
+      strokeFill(g, 3);
+      g.fillStyle(0xffffff, 1);
+      g.fillEllipse(14, 14, 22, 22);
+      g.strokeEllipse(14, 14, 22, 22);
+    });
+    function rabLeg(g) {
+      strokeFill(g, 4);
+      g.fillStyle(0xffe8f0, 1);
+      g.fillRoundedRect(12, 2, 16, 40, 7);
+      g.strokeRect(12, 2, 16, 40);
+      g.fillEllipse(20, 50, 28, 16);
+      g.strokeEllipse(20, 50, 28, 16);
+    }
+    bake("rabbit_leg_fl", 40, 56, rabLeg);
+    bake("rabbit_leg_fr", 40, 56, rabLeg);
+    bake("rabbit_leg_bl", 40, 64, rabLeg);
+    bake("rabbit_leg_br", 40, 64, rabLeg);
+
+    bake("cage_back", 320, 260, function (g) {
+      g.fillStyle(0xe8c988, 1);
+      g.fillRoundedRect(10, 10, 300, 240, 18);
+      g.lineStyle(6, 0x1c1220, 1);
+      g.strokeRoundedRect(10, 10, 300, 240, 18);
+      g.fillStyle(0xc9a056, 1);
+      g.fillRect(18, 210, 284, 32);
+      g.lineStyle(3, 0x6a3a18, 0.5);
+      for (let i = 0; i < 6; i++) {
+        g.lineBetween(24 + i * 50, 18, 24 + i * 50, 210);
+      }
+    });
+    bake("cage_bar", 18, 240, function (g) {
+      g.fillStyle(0x6a3a18, 1);
+      g.fillRoundedRect(4, 0, 10, 240, 4);
+      g.lineStyle(3, 0x1c1220, 1);
+      g.strokeRoundedRect(4, 0, 10, 240, 4);
+      g.fillStyle(0xc9a056, 0.5);
+      g.fillRect(6, 8, 3, 224);
+    });
+    bake("cage_frame", 340, 280, function (g) {
+      g.lineStyle(10, 0x1c1220, 1);
+      g.strokeRoundedRect(8, 8, 324, 264, 22);
+      g.lineStyle(6, 0x8a5a22, 1);
+      g.strokeRoundedRect(16, 16, 308, 248, 18);
+    });
+
+    bake("customer_body", 110, 140, function (g) {
+      strokeFill(g, 5);
+      g.fillStyle(0x2eb6ff, 1);
+      g.fillRoundedRect(22, 8, 66, 90, 16);
+      g.strokeRoundedRect(22, 8, 66, 90, 16);
+      g.fillStyle(0x3a2a1a, 1);
+      g.fillRect(28, 96, 20, 36);
+      g.fillRect(62, 96, 20, 36);
+      g.lineStyle(4, 0x1c1220, 1);
+      g.strokeRect(28, 96, 20, 36);
+      g.strokeRect(62, 96, 20, 36);
+    });
+    bake("customer_head", 88, 88, function (g) {
+      strokeFill(g, 5);
+      g.fillStyle(0xffe0c0, 1);
+      g.fillEllipse(44, 50, 68, 64);
+      g.strokeEllipse(44, 50, 68, 64);
+      g.fillStyle(0x1c1220, 1);
+      g.fillEllipse(32, 48, 8, 10);
+      g.fillEllipse(56, 48, 8, 10);
+      g.fillStyle(0x3a2010, 1);
+      g.fillEllipse(44, 22, 60, 22);
+      g.lineStyle(3, 0x1c1220, 1);
+      g.beginPath(); g.moveTo(32, 64); g.lineTo(44, 72); g.lineTo(56, 64); g.strokePath();
+    });
+    function arm(g) {
+      strokeFill(g, 4);
+      g.fillStyle(0xffe0c0, 1);
+      g.fillRoundedRect(10, 4, 14, 64, 7);
+      g.strokeRoundedRect(10, 4, 14, 64, 7);
+    }
+    bake("customer_arm_l", 36, 80, arm);
+    bake("customer_arm_r", 36, 80, arm);
+
+    g.destroy();
+  }
+
+  function loadManifest(scn) {
+    if (!CONFIG.useImageAssets) return;
+    eachPart(function (meta) {
+      scn.load.image(meta.key, CONFIG.assetPath + meta.file);
+    });
+  }
+
+  function ensureTextures(scn) {
+    eachPart(function (meta) {
+      if (!scn.textures.exists(meta.key)) {
+        // fallback if a file was missing
+        generatePlaceholders(scn);
+      }
+    });
+  }
+
+  function spr(scn, pack, name, x, y) {
+    const meta = pack[name];
+    const s = scn.add.sprite(x, y, meta.key);
+    s.setOrigin(meta.originX, meta.originY);
+    return s;
+  }
+
+  function makeAnimal(scn, kind, x, y) {
+    const pack = kind === "r" ? ASSETS.rabbit : ASSETS.chicken;
+    const c = scn.add.container(x, y);
+    const parts = {};
+    const headC = scn.add.container(0, 0);
+    if (kind === "c") {
+      parts.leg_fl = spr(scn, pack, "leg_fl", -18, 24);
+      parts.leg_fr = spr(scn, pack, "leg_fr", 16, 24);
+      parts.body = spr(scn, pack, "body", 0, 2);
+      parts.head = spr(scn, pack, "head", 0, 0);
+      parts.comb = spr(scn, pack, "comb", 6, -20);
+      parts.beak = spr(scn, pack, "beak", 22, -2);
+      parts.eye = spr(scn, pack, "eye", 10, -6);
+      headC.add([parts.head, parts.comb, parts.beak, parts.eye]);
+      headC.x = 18; headC.y = -22;
+      c.add([parts.leg_fl, parts.leg_fr, parts.body, headC]);
+    } else {
+      parts.leg_bl = spr(scn, pack, "leg_bl", -22, 26);
+      parts.leg_br = spr(scn, pack, "leg_br", 20, 26);
+      parts.body = spr(scn, pack, "body", 0, 0);
+      parts.tail = spr(scn, pack, "tail", -58, 8);
+      parts.leg_fl = spr(scn, pack, "leg_fl", -30, 10);
+      parts.leg_fr = spr(scn, pack, "leg_fr", 30, 10);
+      parts.ear_l = spr(scn, pack, "ear_l", -14, -22);
+      parts.ear_r = spr(scn, pack, "ear_r", 10, -24);
+      parts.head = spr(scn, pack, "head", 0, 0);
+      parts.eye = spr(scn, pack, "eye", 8, -8);
+      parts.nose = spr(scn, pack, "nose", 14, 2);
+      headC.add([parts.ear_l, parts.ear_r, parts.head, parts.eye, parts.nose]);
+      headC.x = 22; headC.y = -20;
+      c.add([parts.leg_bl, parts.leg_br, parts.tail, parts.body, parts.leg_fl, parts.leg_fr, headC]);
+    }
+    c.setScale(0.52);
+    animalsLayer.add(c);
+    const a = {
+      id: nextId++,
+      kind: kind,
+      state: "in", // in | poke | escaped
+      pokePart: null, // "head" | "legs"
+      view: c,
+      headC: headC,
+      parts: parts,
+      vx: (Math.random() - 0.5) * 40,
+      vy: (Math.random() - 0.5) * 30,
+      phase: Math.random() * 6,
+      glow: 0,
+      hop: 0
+    };
+    return a;
+  }
+
+  function layoutWorld() {
+    if (!scene) return;
+    const w = scene.scale.width, h = scene.scale.height;
+    cageGeom = { x: w * 0.5, y: h * 0.58, w: Math.min(w * 0.84, 340), h: Math.min(h * 0.58, 280) };
+    if (cageRoot) {
+      cageRoot.x = cageGeom.x;
+      cageRoot.y = cageGeom.y;
+      const sx = cageGeom.w / 340, sy = cageGeom.h / 280;
+      cageRoot.setScale(sx * cageSquash.x, sy * cageSquash.y);
+    }
+    if (customer) {
+      customer.x = w * 0.28;
+      customer.y = h * 0.16;
+      customer.setScale(Math.min(w, h) / 520);
+    }
+  }
+
+  function buildWorld(scn) {
+    scene = scn;
+    scn.add.rectangle(0, 0, 2000, 2000, 0x6ed4ff).setOrigin(0, 0).setScrollFactor(0).setDepth(-20);
+
+    customer = scn.add.container(0, 0);
+    const pack = ASSETS.customer;
+    const armL = spr(scn, pack, "arm_l", -36, 20);
+    const armR = spr(scn, pack, "arm_r", 36, 20);
+    const body = spr(scn, pack, "body", 0, 20);
+    const head = spr(scn, pack, "head", 0, 16);
+    customer.add([armL, body, armR, head]);
+    customer.parts = { armL: armL, armR: armR, body: body, head: head };
+    customer.setDepth(-5);
+    customer.homeX = 0;
+
+    cageRoot = scn.add.container(0, 0);
+    const back = spr(scn, ASSETS.cage, "back", 0, 0);
+    animalsLayer = scn.add.container(0, 0);
+    barsLayer = scn.add.container(0, 0);
+    for (let i = 0; i < 6; i++) {
+      const bar = spr(scn, ASSETS.cage, "bar", -130 + i * 52, -118);
+      barsLayer.add(bar);
+    }
+    const frame = spr(scn, ASSETS.cage, "frame", 0, 0);
+    pokeLayer = scn.add.container(0, 0);
+    crackG = scn.add.graphics();
+    cageRoot.add([back, animalsLayer, barsLayer, frame, pokeLayer, crackG]);
+    cageRoot.setDepth(0);
+    fxLayer = scn.add.container(0, 0).setDepth(10);
+
+    layoutWorld();
+    customer.homeX = customer.x;
+
+    scn.input.on("pointerdown", onCagePointer);
+  }
+
+  function localInCage(worldX, worldY) {
+    const m = cageRoot.getWorldTransformMatrix();
+    const inv = m.applyInverse(worldX, worldY);
+    return inv;
+  }
+
+  function hitPoke(a, wx, wy) {
+    const scale = CONFIG.pokeHitScale;
+    const targets = a.pokePart === "head" ? [a.headC] : [a.parts.leg_fl, a.parts.leg_fr, a.parts.leg_bl, a.parts.leg_br].filter(Boolean);
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      if (!t) continue;
+      const b = t.getBounds();
+      const cx = b.centerX, cy = b.centerY;
+      const rx = (b.width * scale) / 2, ry = (b.height * scale) / 2;
+      if (Math.abs(wx - cx) <= rx && Math.abs(wy - cy) <= ry) return true;
+    }
+    return false;
+  }
+
+  function hitBody(a, wx, wy) {
+    const b = a.parts.body.getBounds();
+    return wx >= b.left && wx <= b.right && wy >= b.top && wy <= b.bottom;
+  }
+
+  function hitCageEmpty(wx, wy) {
+    const b = cageRoot.getBounds();
+    return wx >= b.left && wx <= b.right && wy >= b.top && wy <= b.bottom;
+  }
+
+  function onCagePointer(ptr) {
+    if (phase !== "play" || stuffingHold || lockedResult) return;
+    const wx = ptr.worldX, wy = ptr.worldY;
+    for (let i = 0; i < animals.length; i++) {
+      const a = animals[i];
+      if (a.state === "poke" && hitPoke(a, wx, wy)) { pushIn(a); return; }
+    }
+    if (hitCageEmpty(wx, wy)) {
+      for (let i = 0; i < animals.length; i++) {
+        const a = animals[i];
+        if (a.state !== "escaped" && hitBody(a, wx, wy)) { trySwap(a); return; }
+      }
+      pressCage();
+    }
+  }
+
+  function pressCage() {
+    if (phase !== "play" || stuffingHold) return;
+    const now = performance.now() / 1000;
+    if (now - lastPressAt > CONFIG.pressRecoverSec) pressLevel = 0;
+    const gains = CONFIG.pressGains;
+    const gain = gains[Math.min(pressLevel, gains.length - 1)];
+    pressBonus += gain;
+    pressLevel += 1;
+    lastPressAt = now;
+    cagePunch = 1;
+    cageSquash.y = 0.78;
+    cageSquash.x = 1.16;
+    playBeep("pop");
+    popBits(cageGeom.x, cageGeom.y, 0xffe14a, 10);
+  }
+
+  function stuff(kind) {
+    if (phase !== "play" || pressHeld || lockedResult) return false;
+    if (!scene) return false;
+    firstStuffed = true;
+    hideFinger();
+    const jitterX = (Math.random() - 0.5) * 80;
+    const a = makeAnimal(scene, kind, jitterX, -40);
+    animals.push(a);
+    a.vy = 80;
+    a.hop = 1;
+    cageSquash.y = 0.82;
+    cageSquash.x = 1.14;
+    cagePunch = 1;
+    playBeep("stuff");
+    popBits(cageGeom.x + jitterX * 0.3, cageGeom.y - 20, kind === "r" ? 0xff9ec8 : 0xffd000, 8);
+    updateHUD();
+    return true;
+  }
+
+  function startHold(kind) {
+    if (phase !== "play") return;
+    stopHold();
+    stuffingHold = true;
+    holdKind = kind;
+    $("btn-" + (kind === "r" ? "rab" : "chick")).classList.add("held");
+    stuff(kind);
+    holdTimer = setInterval(function () {
+      if (!stuffingHold) return;
+      stuff(holdKind);
+    }, CONFIG.holdStuffMs);
+  }
+
+  function stopHold() {
+    stuffingHold = false;
+    holdKind = null;
+    if (holdTimer) { clearInterval(holdTimer); holdTimer = null; }
+    const c = $("btn-chick"); const r = $("btn-rab");
+    if (c) c.classList.remove("held");
+    if (r) r.classList.remove("held");
+  }
+
+  function trySwap(a) {
+    if (phase !== "play" || !a || a.state === "escaped") return false;
+    if (swapsLeft <= 0 || swapCool > 0) {
+      if (swapsLeft <= 0) { a.view.x += (Math.random() - 0.5) * 6; return false; }
+      return false;
+    }
+    const from = a.kind;
+    const to = from === "c" ? "r" : "c";
+    const x = a.view.x, y = a.view.y;
+    const wasPoke = a.state === "poke";
+    destroyAnimalView(a);
+    a.kind = to;
+    const na = makeAnimal(scene, to, x, y);
+    a.view = na.view;
+    a.headC = na.headC;
+    a.parts = na.parts;
+    a.state = "in";
+    a.pokePart = null;
+    a.phase = na.phase;
+    swapCool = CONFIG.swapCooldownMs / 1000;
+    swapsLeft -= 1;
+    swapUsedEver = true;
+    if (from === "c" && to === "r") swapExtraAmt += CONFIG.swapExtra;
+    cageSquash.y = 0.8;
+    cageSquash.x = 1.2;
+    cagePunch = 1;
+    playBeep("swap");
+    featherBurst(cageGeom.x + x * (cageRoot.scaleX || 1), cageGeom.y + y * (cageRoot.scaleY || 1));
+    updateHUD();
+    return true;
+  }
+
+  function destroyAnimalView(a) {
+    if (a.view && a.view.destroy) a.view.destroy();
+    a.view = null;
+  }
+
+  function beginPoke(a) {
+    if (a.state !== "in") return;
+    a.state = "poke";
+    a.pokePart = a.kind === "c" ? "head" : "legs";
+    if (a.pokePart === "head") {
+      pokeLayer.add(a.headC);
+      a.headC.x = a.view.x + (a.kind === "r" ? 22 : 18);
+      a.headC.y = a.view.y - 78;
+    } else {
+      ["leg_fl", "leg_fr", "leg_bl", "leg_br"].forEach(function (k) {
+        if (a.parts[k]) {
+          a.parts[k].x += a.view.x;
+          a.parts[k].y += a.view.y + 36;
+          pokeLayer.add(a.parts[k]);
+        }
+      });
+    }
+    if (!firstPokeHinted && a.kind === "r") {
+      firstPokeHinted = true;
+      showFingerAtPoke(a);
+    }
+  }
+
+  function pushIn(a) {
+    if (!a || a.state !== "poke") return false;
+    const headsBefore = counts();
+    a.state = "in";
+    if (a.pokePart === "head") {
+      a.view.add(a.headC);
+      a.headC.x = a.kind === "r" ? 22 : 18;
+      a.headC.y = a.kind === "r" ? -20 : -22;
+    } else {
+      ["leg_fl", "leg_fr", "leg_bl", "leg_br"].forEach(function (k) {
+        if (a.parts[k]) {
+          a.view.add(a.parts[k]);
+          // reset default y roughly
+        }
+      });
+      if (a.kind === "c") {
+        a.parts.leg_fl.x = -18; a.parts.leg_fl.y = 24;
+        a.parts.leg_fr.x = 16; a.parts.leg_fr.y = 24;
+      } else {
+        a.parts.leg_bl.x = -22; a.parts.leg_bl.y = 26;
+        a.parts.leg_br.x = 20; a.parts.leg_br.y = 26;
+        a.parts.leg_fl.x = -30; a.parts.leg_fl.y = 10;
+        a.parts.leg_fr.x = 30; a.parts.leg_fr.y = 10;
+      }
+    }
+    a.pokePart = null;
+    squeezePulse = 1;
+    cageSquash.y = 0.86;
+    cageSquash.x = 1.1;
+    playBeep("poke");
+    const headsAfter = counts();
+    updateHUD();
+    return headsAfter.heads === headsBefore.heads && headsAfter.feet === headsBefore.feet;
+  }
+
+  function maybePoke() {
+    const s = stability();
+    if (s >= CONFIG.dangerAt) return;
+    const pool = live().filter(function (a) { return a.state === "in"; });
+    if (!pool.length) return;
+    const want = s < CONFIG.aboutToBurstAt ? Math.min(3, pool.length) : Math.min(2, pool.length);
+    const poking = live().filter(function (a) { return a.state === "poke"; }).length;
+    if (poking >= want) return;
+    // outermost first
+    pool.sort(function (a, b) { return (Math.abs(b.view.x) + Math.abs(b.view.y)) - (Math.abs(a.view.x) + Math.abs(a.view.y)); });
+    beginPoke(pool[0]);
+  }
+
+  function doBurst() {
+    if (phase === "card" || lockedResult) return;
+    const list = live().slice().sort(function (a, b) {
+      return (Math.abs(b.view.x) + Math.abs(b.view.y)) - (Math.abs(a.view.x) + Math.abs(a.view.y));
+    });
+    if (!list.length) return;
+    let nEsc = Math.max(1, Math.min(list.length - (list.length > 1 ? 1 : 0), 1 + Math.floor(loadValue() / 4)));
+    if (list.length === 1) nEsc = 0; // 绝不清空: last animal stays
+    if (list.length > 1 && nEsc >= list.length) nEsc = list.length - 1;
+    const fly = list.slice(0, nEsc);
+    fly.forEach(function (a, i) {
+      if (a.pokePart && a.state === "poke") {
+        try { pushIn(a); } catch (e) { /* ignore */ }
+      }
+      a.state = "escaped";
+      const wx = a.view.getWorldTransformMatrix().tx;
+      const wy = a.view.getWorldTransformMatrix().ty;
+      const sx = a.view.scaleX * cageRoot.scaleX;
+      const sy = a.view.scaleY * cageRoot.scaleY;
+      animalsLayer.remove(a.view, false);
+      scene.add.existing(a.view);
+      a.view.setScale(sx, sy);
+      a.view.x = wx; a.view.y = wy;
+      a.view.setDepth(20);
+      a.vx = (wx < cageGeom.x ? -1 : 1) * (180 + i * 40);
+      a.vy = -220 - Math.random() * 80;
+    });
+    justBurst = CONFIG.justBurstSec;
+    slowMo = CONFIG.slowMoSec;
+    phase = "slowmo";
+    cracked = true;
+    cagePunch = 1.4;
+    playBeep("burst");
+    for (let i = 0; i < 18; i++) {
+      popBits(cageGeom.x + (Math.random() - 0.5) * 120, cageGeom.y + (Math.random() - 0.5) * 80, [0xffd000, 0xff9ec8, 0xffe14a][i % 3], 1);
+    }
+    timeAcc = Math.max(0, timeAcc - 18);
+    pressBonus = 0;
+    updateHUD();
+  }
+
+  function popBits(x, y, col, n) {
+    if (!scene) return;
+    for (let i = 0; i < n; i++) {
+      const d = scene.add.rectangle(x, y, 8, 8, col);
+      d.setStrokeStyle(2, 0x1c1220);
+      fxLayer.add(d);
+      popped.push({ g: d, vx: (Math.random() - 0.5) * 260, vy: -80 - Math.random() * 180, t: 0.7 });
+    }
+  }
+
+  function featherBurst(x, y) {
+    if (!scene) return;
+    for (let i = 0; i < 8; i++) {
+      const d = scene.add.ellipse(x, y, 10, 5, 0xfff3a0);
+      d.setStrokeStyle(2, 0x1c1220);
+      d.rotation = Math.random() * 3;
+      fxLayer.add(d);
+      feathers.push({ g: d, vx: (Math.random() - 0.5) * 200, vy: -60 - Math.random() * 140, t: 0.6, rot: (Math.random() - 0.5) * 8 });
+    }
+  }
+
+  function checkThresholds() {
+    const s = stability();
+    if (!clutchTriggered && live().length > 0 && s < CONFIG.clutchTrigger) {
+      clutchTriggered = true;
+      clutchOpen = true;
+      clutchTimer = CONFIG.clutchWindowSec;
+      if (customer) {
+        scene.tweens.add({ targets: customer, x: customer.homeX - 48, duration: 280, ease: "Back.Out" });
+      }
+    }
+    if (s <= CONFIG.burstAt && live().length > 0 && phase === "play") doBurst();
+    cracked = s < CONFIG.aboutToBurstAt && live().length > 0;
+  }
+
+  function setStability(v) {
+    // 100 - load - timeAcc + pressBonus = v
+    timeAcc = 100 - loadValue() + pressBonus - v;
+    if (timeAcc < 0) { pressBonus += -timeAcc; timeAcc = 0; }
+    checkThresholds();
+    return stability();
+  }
+
+  function updateHUD() {
+    const o = currentOrder();
+    const c = counts();
+    $("order").textContent = "订单：" + o.heads + " 头 " + o.feet + " 脚";
+    $("counts").innerHTML = "头 <b>" + c.heads + "/" + o.heads + "</b>　脚 <b>" + c.feet + "/" + o.feet + "</b>";
+    $("progress").textContent = "第 " + (orderIndex + 1) + "/" + CONFIG.orders.length + " 单";
+    const sw = $("btn-swap");
+    sw.textContent = "互变 ×" + swapsLeft;
+    sw.disabled = swapsLeft <= 0;
+    if (swapsLeft <= 0) sw.classList.add("grey"); else sw.classList.remove("grey");
+    $("btn-mute").textContent = CONFIG.muted ? "声效 关" : "声效 开";
+  }
+
+  function startOrder(i, keepScene) {
+    orderIndex = i;
+    const o = currentOrder();
+    swapsLeft = o.swaps;
+    swapCool = 0;
+    swapExtraAmt = 0;
+    timeAcc = 0;
+    pressBonus = 0;
+    pressLevel = 0;
+    clutchTriggered = false;
+    clutchOpen = false;
+    clutchTimer = 0;
+    clutchAwarded = false;
+    justBurst = 0;
+    slowMo = 0;
+    lockedResult = null;
+    cracked = false;
+    glowTimer = 0;
+    swapUsedEver = false;
+    phase = "play";
+    orderStartedAt = performance.now();
+    animals.forEach(function (a) { if (a.view) a.view.destroy(); });
+    animals = [];
+    if (customer) {
+      customer.x = customer.homeX;
+      if (customer.parts && customer.parts.head) customer.parts.head.setAngle(0);
+    }
+    $("overlay").classList.remove("show");
+    stopHold();
+    updateHUD();
+    if (i === 0 && !firstStuffed) showFingerOnChick();
+  }
+
+  function showFingerOnChick() {
+    const f = $("hint-finger");
+    const b = $("btn-chick").getBoundingClientRect();
+    const stage = $("stage").getBoundingClientRect();
+    f.style.display = "block";
+    f.style.left = (b.left + b.width * 0.5 - stage.left - 16) + "px";
+    f.style.top = (b.top - stage.top - 36) + "px";
+  }
+  function showFingerAtPoke() {
+    const f = $("hint-finger");
+    const b = $("game").getBoundingClientRect();
+    const stage = $("stage").getBoundingClientRect();
+    f.style.display = "block";
+    f.style.left = (b.left + b.width * 0.5 - stage.left) + "px";
+    f.style.top = (b.top + b.height * 0.7 - stage.top) + "px";
+    setTimeout(hideFinger, 1600);
+  }
+  function hideFinger() { $("hint-finger").style.display = "none"; }
+
+  function rateDelivery() {
+    const o = currentOrder();
+    const c = counts();
+    const dh = Math.abs(c.heads - o.heads);
+    const df = Math.abs(c.feet - o.feet);
+    let stars = 1;
+    if (dh === 0 && df === 0) stars = 3;
+    else if (dh <= 1 && df <= 2) stars = 2;
+    const burstShame = justBurst > 0;
+    if (burstShame) stars = 1;
+    const clutch = clutchOpen && stars >= 2;
+    return { stars: stars, heads: c.heads, feet: c.feet, dh: dh, df: df, clutch: clutch, burstShame: burstShame };
+  }
+
+  function confirmDeliver() {
+    if (phase === "card" || lockedResult) return null;
+    if (live().length === 0) {
+      playBeep("bad");
+      cagePunch = 0.6;
+      return { rejected: true, reason: "empty" };
+    }
+    const result = rateDelivery();
+    result.locked = true;
+    result.elapsed = (performance.now() - orderStartedAt) / 1000;
+    lockedResult = result;
+    if (result.clutch) clutchAwarded = true;
+    clutchOpen = false;
+    playBeep(result.stars === 3 ? "ok" : result.stars === 2 ? "creak" : "bad");
+
+    const o = currentOrder();
+    const oneChick = result.heads === 1 && result.feet === 2 && o.heads === 8 && o.feet === 22;
+    if (result.stars === 1 || result.burstShame) {
+      slowMo = CONFIG.slowMoSec;
+      phase = "slowmo";
+      showCardLater(result, oneChick ? 3000 + CONFIG.slowMoSec * 1000 : CONFIG.slowMoSec * 1000 + 200);
+    } else if (oneChick) {
+      phase = "card";
+      showCardLater(result, 3000);
+    } else {
+      if (result.stars === 3 && cageRoot) {
+        scene.tweens.add({ targets: cageRoot, y: cageRoot.y - 80, duration: 400, yoyo: true, ease: "Back.Out" });
+      }
+      showCard(result, oneChick);
+    }
+    return result;
+  }
+
+  function showCardLater(result, ms) {
+    setTimeout(function () { showCard(result, false); }, ms);
+  }
+
+  function showCard(result, calc) {
+    phase = "card";
+    const o = currentOrder();
+    const title = result.stars === 3 ? "正好！" : result.stars === 2 ? "行吧" : "事故！";
+    $("card-title").textContent = title;
+    $("card-stars").textContent = "★★★".slice(0, result.stars) + "☆☆☆".slice(result.stars, 3);
+    let flavor = "";
+    if (result.stars === 3) flavor = "小费已付。又快又稳，下回还找你。";
+    else if (result.stars === 2) flavor = "「行吧。」（脸上写着：我记住你了。）";
+    else flavor = "鸡飞兔跳，客人差点摔倒。过关了，没赏钱。";
+    if (calc || (result.heads === 1 && result.feet === 2 && o.heads === 8)) {
+      flavor = "……（沉默）掏出计算器。";
+    }
+    $("card-flavor").textContent = flavor;
+    $("card-bonus").textContent = result.clutch ? "极限操作！" : "";
+    $("btn-next").textContent = orderIndex >= CONFIG.orders.length - 1 ? "再来一局" : "下一单";
+    $("overlay").classList.add("show");
+  }
+
+  function nextFromCard() {
+    $("overlay").classList.remove("show");
+    if (orderIndex >= CONFIG.orders.length - 1) {
+      startOrder(0);
+    } else {
+      startOrder(orderIndex + 1);
+    }
+  }
+
+  function deliverPointerSetup() {
+    const btn = $("btn-deliver");
+    const ring = $("deliver-ring");
+    let lp = 0, raf = 0, holding = false;
+    function start(ev) {
+      ev.preventDefault();
+      if (CONFIG.deliverLongPress) {
+        holding = true; lp = 0;
+        ring.style.display = "block";
+        btn.classList.add("charging");
+        const t0 = performance.now();
+        const step = function (now) {
+          if (!holding) return;
+          lp = Math.min(1, (now - t0) / CONFIG.deliverLongPressMs);
+          drawRing(lp);
+          if (lp >= 1) { holding = false; btn.classList.remove("charging"); ring.style.display = "none"; confirmDeliver(); return; }
+          raf = requestAnimationFrame(step);
+        };
+        raf = requestAnimationFrame(step);
+      } else {
+        confirmDeliver();
+      }
+    }
+    function end() {
+      holding = false;
+      btn.classList.remove("charging");
+      ring.style.display = "none";
+    }
+    btn.addEventListener("pointerdown", start);
+    btn.addEventListener("pointerup", end);
+    btn.addEventListener("pointercancel", end);
+    btn.addEventListener("pointerleave", end);
+  }
+
+  function drawRing(p) {
+    const c = $("deliver-ring");
+    const ctx = c.getContext("2d");
+    const s = c.width, r = s / 2 - 6;
+    ctx.clearRect(0, 0, s, s);
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = "#1c1220";
+    ctx.beginPath(); ctx.arc(s / 2, s / 2, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "#7cff3a";
+    ctx.beginPath(); ctx.arc(s / 2, s / 2, r, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.stroke();
+  }
+
+  function animateAnimals(dt) {
+    const s = stability();
+    const rest = s < CONFIG.dangerAt ? 2.2 : 1;
+    const innerW = 110, innerH = 80;
+    live().forEach(function (a) {
+      a.phase += dt * (a.kind === "r" ? 8 : 6) * rest;
+      if (a.state === "in") {
+        a.view.x += a.vx * dt;
+        a.view.y += a.vy * dt;
+        if (a.view.x < -innerW) { a.view.x = -innerW; a.vx *= -1; }
+        if (a.view.x > innerW) { a.view.x = innerW; a.vx *= -1; }
+        if (a.view.y < -innerH) { a.view.y = -innerH; a.vy *= -1; }
+        if (a.view.y > innerH) { a.view.y = innerH; a.vy *= -1; }
+      }
+      // idle motion
+      if (a.kind === "c") {
+        a.parts.leg_fl.rotation = Math.sin(a.phase) * 0.3;
+        a.parts.leg_fr.rotation = Math.sin(a.phase + 1) * 0.3;
+        if (s < CONFIG.dangerAt) a.headC.rotation = Math.sin(a.phase * 2) * 0.15;
+      } else {
+        const kick = Math.sin(a.phase * 1.3);
+        a.parts.leg_fl.rotation = kick * 0.5;
+        a.parts.leg_fr.rotation = -kick * 0.5;
+        if (a.parts.leg_bl) a.parts.leg_bl.rotation = kick * 0.2;
+        if (a.parts.leg_br) a.parts.leg_br.rotation = -kick * 0.2;
+      }
+      if (a.glow > 0) {
+        a.view.setAlpha(0.7 + Math.sin(a.phase * 6) * 0.3);
+      } else a.view.setAlpha(1);
+    });
+    // simple separation
+    const L = live();
+    for (let i = 0; i < L.length; i++) {
+      for (let j = i + 1; j < L.length; j++) {
+        const A = L[i], B = L[j];
+        if (A.state !== "in" || B.state !== "in") continue;
+        const dx = B.view.x - A.view.x, dy = B.view.y - A.view.y;
+        const d = Math.hypot(dx, dy) || 0.01;
+        const min = 56;
+        if (d < min) {
+          const px = (dx / d) * (min - d) * 0.5;
+          const py = (dy / d) * (min - d) * 0.5;
+          B.view.x += px; B.view.y += py;
+          A.view.x -= px; A.view.y -= py;
+        }
+      }
+    }
+    // escaped fly
+    animals.forEach(function (a) {
+      if (a.state !== "escaped" || !a.view) return;
+      a.vy += 420 * dt;
+      a.view.x += a.vx * dt;
+      a.view.y += a.vy * dt;
+      a.view.rotation += dt * (a.vx > 0 ? 4 : -4);
+    });
+  }
+
+  function updateFx(dt) {
+    popped = popped.filter(function (p) {
+      p.t -= dt; p.vy += 260 * dt;
+      p.g.x += p.vx * dt; p.g.y += p.vy * dt;
+      p.g.rotation += dt * 6;
+      if (p.t <= 0) { p.g.destroy(); return false; }
+      return true;
+    });
+    feathers = feathers.filter(function (p) {
+      p.t -= dt; p.vy += 180 * dt;
+      p.g.x += p.vx * dt; p.g.y += p.vy * dt;
+      p.g.rotation += p.rot * dt;
+      if (p.t <= 0) { p.g.destroy(); return false; }
+      return true;
+    });
+  }
+
+  function drawCracks() {
+    if (!crackG) return;
+    crackG.clear();
+    if (!cracked) return;
+    crackG.lineStyle(3, 0x1c1220, 1);
+    crackG.beginPath();
+    crackG.moveTo(-40, -80); crackG.lineTo(-10, -20); crackG.lineTo(-30, 40);
+    crackG.moveTo(50, -70); crackG.lineTo(20, 0); crackG.lineTo(60, 50);
+    crackG.moveTo(-90, 20); crackG.lineTo(-40, 30);
+    crackG.strokePath();
+    crackG.lineStyle(2, 0xff3d7a, 0.8);
+    crackG.strokePath();
+  }
+
+  function preload() {
+    loadManifest(this);
+  }
+
+  function create() {
+    try {
+      this.game.canvas.id = "c";
+      generatePlaceholders(this);
+      ensureTextures(this);
+      buildWorld(this);
+      this.scale.on("resize", function () { layoutWorld(); });
+      startOrder(0);
+      window.__test.ready = true;
+    } catch (err) {
+      console.error("create failed", err);
+      throw err;
+    }
+  }
+
+  function update(time, delta) {
+    const realDt = Math.min(0.05, delta / 1000);
+    let dt = realDt;
+    if (slowMo > 0) {
+      slowMo -= realDt;
+      dt = realDt * CONFIG.slowMoScale;
+      if (slowMo <= 0) {
+        slowMo = 0;
+        if (phase === "slowmo" && !lockedResult) phase = "play";
+      }
+    }
+    if (phase === "play" || phase === "slowmo") {
+      if (live().length > 0 && phase === "play") {
+        const nC = live().filter(function (a) { return a.kind === "c"; }).length;
+        const nR = live().filter(function (a) { return a.kind === "r"; }).length;
+        timeAcc += realDt * (CONFIG.timeDecayPerSec + CONFIG.chickenRestless * nC + CONFIG.rabbitRestless * nR);
+      } else if (live().length === 0) {
+        timeAcc = Math.max(0, timeAcc - realDt * 8);
+      }
+      if (pressBonus > 0) pressBonus = Math.max(0, pressBonus - CONFIG.pressDecayPerSec * realDt);
+      if (swapExtraAmt > 0) swapExtraAmt = Math.max(0, swapExtraAmt - (CONFIG.swapExtra / CONFIG.swapExtraDecay) * realDt);
+      if (swapCool > 0) swapCool = Math.max(0, swapCool - realDt);
+      if (justBurst > 0) justBurst = Math.max(0, justBurst - realDt);
+      if (clutchOpen) {
+        clutchTimer -= realDt;
+        if (clutchTimer <= 0) { clutchOpen = false; clutchTimer = 0; }
+      }
+      // squash recover with bounce
+      const tx = 1, ty = 1;
+      cageSquash.x += (tx - cageSquash.x) * Math.min(1, 10 * realDt);
+      cageSquash.y += (ty - cageSquash.y) * Math.min(1, 10 * realDt);
+      if (cagePunch > 0) {
+        cageSquash.y += Math.sin(cagePunch * Math.PI) * 0.04;
+        cagePunch = Math.max(0, cagePunch - realDt * 5);
+      }
+      if (squeezePulse > 0) squeezePulse = Math.max(0, squeezePulse - realDt * 4);
+      const s = stability();
+      const bulge = (Math.max(0, 100 - s) * CONFIG.bulgeVisual) + (loadValue() * CONFIG.loadVisual);
+      if (cageRoot && cageGeom) {
+        const sx = (cageGeom.w / 340) * (cageSquash.x + bulge);
+        const sy = (cageGeom.h / 280) * (cageSquash.y + bulge * 0.7 + squeezePulse * 0.05);
+        cageRoot.setScale(sx, sy);
+      }
+      if (phase === "play") {
+        checkThresholds();
+        maybePoke();
+        if (!swapUsedEver && live().some(function (a) { return a.kind === "c"; })) {
+          glowTimer += realDt;
+          if (glowTimer >= CONFIG.hintGlowSec) {
+            const ch = live().find(function (a) { return a.kind === "c" && a.state === "in"; });
+            if (ch) ch.glow = 1;
+          }
+        } else {
+          live().forEach(function (a) { a.glow = 0; });
+        }
+      }
+      animateAnimals(dt);
+      updateFx(realDt);
+      drawCracks();
+    }
+  }
+
+  function wireDOM() {
+    function bindHold(id, kind) {
+      const el = $(id);
+      const down = function (e) { e.preventDefault(); startHold(kind); };
+      const up = function (e) { e.preventDefault(); stopHold(); };
+      el.addEventListener("pointerdown", down);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointercancel", up);
+      el.addEventListener("pointerleave", function (e) {
+        if (stuffingHold && holdKind === kind) stopHold();
+      });
+    }
+    bindHold("btn-chick", "c");
+    bindHold("btn-rab", "r");
+    deliverPointerSetup();
+    $("btn-next").addEventListener("click", nextFromCard);
+    $("btn-mute").addEventListener("click", function () {
+      CONFIG.muted = !CONFIG.muted;
+      updateHUD();
+    });
+  }
+
+  function animalScreen(i) {
+    const a = live()[i];
+    if (!a || !a.view) return null;
+    const b = a.parts.body.getBounds();
+    const c = game.canvas.getBoundingClientRect();
+    return { x: b.centerX - c.left, y: b.centerY - c.top };
+  }
+  function pokeScreen(i) {
+    const pokes = live().filter(function (a) { return a.state === "poke"; });
+    const a = pokes[i];
+    if (!a) return null;
+    const t = a.pokePart === "head" ? a.headC : (a.parts.leg_fl || a.parts.leg_bl);
+    const b = t.getBounds();
+    const c = game.canvas.getBoundingClientRect();
+    return { x: b.centerX - c.left, y: b.centerY - c.top };
+  }
+  function cageScreen() {
+    const c = game.canvas.getBoundingClientRect();
+    return { x: cageGeom.x, y: cageGeom.y, w: cageGeom.w, h: cageGeom.h };
+  }
+
+  window.__test = {
+    ready: false,
+    CONFIG: CONFIG,
+    ASSETS: ASSETS,
+    getState: function () {
+      const c = counts();
+      const o = currentOrder();
+      return {
+        ready: !!this.ready,
+        phase: phase,
+        order: orderIndex + 1,
+        targetHeads: o.heads,
+        targetFeet: o.feet,
+        heads: c.heads,
+        feet: c.feet,
+        swapsLeft: swapsLeft,
+        stability: stability(),
+        load: loadValue(),
+        timeAcc: timeAcc,
+        pressBonus: pressBonus,
+        clutchOpen: clutchOpen,
+        clutchTriggered: clutchTriggered,
+        clutchAwarded: clutchAwarded,
+        justBurst: justBurst,
+        slowMo: slowMo,
+        cracked: cracked,
+        poking: live().filter(function (a) { return a.state === "poke"; }).length,
+        escaped: animals.filter(function (a) { return a.state === "escaped"; }).length,
+        inside: live().filter(function (a) { return a.state === "in"; }).length,
+        totalLive: live().length,
+        locked: lockedResult,
+        stars: lockedResult ? lockedResult.stars : 0
+      };
+    },
+    stuff: function (kind) { return stuff(kind === "r" || kind === "rabbit" ? "r" : "c"); },
+    startHold: function (kind) { startHold(kind === "r" || kind === "rabbit" ? "r" : "c"); },
+    stopHold: function () { stopHold(); },
+    swap: function (index) { const a = live()[index || 0]; return trySwap(a); },
+    press: function () { pressCage(); return this.getState(); },
+    deliver: function () { return confirmDeliver(); },
+    pushIn: function (index) {
+      const pokes = live().filter(function (a) { return a.state === "poke"; });
+      const a = pokes[index || 0] || live()[index || 0];
+      return pushIn(a);
+    },
+    forcePoke: function () {
+      const a = live().find(function (x) { return x.state === "in"; });
+      if (a) beginPoke(a);
+      return this.getState();
+    },
+    setStability: function (v) { setStability(v); return this.getState(); },
+    forceBurst: function () { setStability(-1); return this.getState(); },
+    startOrder: function (i) { startOrder((i || 1) - 1); return this.getState(); },
+    dismissCard: function () { nextFromCard(); return this.getState(); },
+    hideOverlay: function () { $("overlay").classList.remove("show"); },
+    animalScreen: animalScreen,
+    pokeScreen: pokeScreen,
+    cageScreen: cageScreen
+  };
+
+  function boot() {
+    wireDOM();
+    const stage = $("game");
+    game = new Phaser.Game({
+      type: Phaser.CANVAS,
+      parent: "game",
+      width: Math.max(200, stage.clientWidth || 390),
+      height: Math.max(200, stage.clientHeight || 520),
+      backgroundColor: "#6ed4ff",
+      scale: { mode: Phaser.Scale.RESIZE },
+      input: { activePointers: 3 },
+      audio: { noAudio: true },
+      banner: false,
+      scene: { preload: preload, create: create, update: update }
+    });
+    window.__game = game;
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+
+</script>
+
+</body>
+</html>

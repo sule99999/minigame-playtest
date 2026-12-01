@@ -1,0 +1,1313 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>暴力数学</title>
+<style>
+  :root {
+    --ink: #1c1220;
+    --yellow: #ffe14a;
+    --pink: #ff3d7a;
+    --blue: #2eb6ff;
+    --lime: #7cff3a;
+    --orange: #ff8a1a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #ffd83a; color: var(--ink);
+    font-family: "Trebuchet MS", "PingFang SC", "Noto Sans SC", system-ui, sans-serif; font-weight: 800; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header, footer { flex: 0 0 auto; padding: 8px 12px; }
+  header { background: #fff; border-bottom: 4px solid var(--ink); }
+  .title { font-size: 22px; letter-spacing: 0.08em; }
+  .title em { color: var(--pink); font-style: normal; }
+  .hud { font-size: 13px; margin-top: 2px; }
+  .hud b { color: var(--pink); }
+  #stage { flex: 1; min-height: 0; position: relative; background: #7ad7ff; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+  footer { background: #fff; border-top: 4px solid var(--ink); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { appearance: none; border: 3px solid var(--ink); background: var(--yellow); color: var(--ink);
+    border-radius: 14px; padding: 8px 14px; font-size: 16px; font-weight: 800; cursor: pointer;
+    min-height: 44px; box-shadow: 0 4px 0 var(--ink); }
+  button:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
+  button.primary { background: var(--pink); color: #fff; }
+  button:disabled { opacity: 0.35; box-shadow: none; transform: none; cursor: default; }
+  button.skip { background: var(--orange); }
+  #hint { flex: 1; font-size: 13px; min-width: 10em; line-height: 1.3; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(28,18,32,0.45); pointer-events: none; opacity: 0; transition: opacity .2s; }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #fff; border: 4px solid var(--ink); border-radius: 22px; padding: 22px 18px 16px;
+    text-align: center; width: min(320px, 86%); box-shadow: 8px 8px 0 var(--ink); }
+  .card h2 { margin: 0 0 8px; font-size: 26px; }
+  .card .proper { margin: 0 0 10px; font-size: 13px; font-weight: 700; line-height: 1.5; text-align: left; }
+  .card .roast { margin: 0 0 8px; font-size: 16px; color: var(--pink); }
+  .card .yeah { margin: 0 0 14px; font-size: 32px; color: var(--pink); letter-spacing: 0.04em;
+    text-shadow: 3px 3px 0 var(--yellow); transform: rotate(-4deg); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">暴力数学 <em>BRUTE MATH</em></div>
+    <div class="hud">第 <b id="hud-level">1</b> / 3 关 · <b id="hud-name">鸡兔同笼</b></div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <div class="card">
+        <h2 id="win-title">算完了！</h2>
+        <p class="proper" id="win-proper"></p>
+        <p class="roast" id="win-roast"></p>
+        <div class="yeah">但你爽到了</div>
+        <button class="primary" id="btn-next" type="button">下一关</button>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <button id="btn-reset" type="button">重来</button>
+    <button class="skip" id="btn-skip" type="button">跳过</button>
+    <button class="primary" id="btn-guess" type="button">就猜这个！</button>
+    <span id="hint">先凭感觉猜一个数。猜得越准，后面越少补锅。</span>
+  </footer>
+</div>
+<script>
+(function () {
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const HEADS = 8, FEET = 22, CHICK_ANS = 5, RAB_ANS = 3;
+  const ROAD_LEN = 30, ROAD_GAP = 10, TREE_ANS = ROAD_LEN / ROAD_GAP + 1; // 4
+  const IN_H = 6, OUT_H = 12, POOL_ANS = 12; // 1/6-1/12=1/12
+  const DECAY = 3, HOLD_NEED = 0.5, HOUR_SEC = 0.85;
+  const LIFT_HOLD = 7, LIFT_DOWN = 3, WOBBLE = 1.5;
+
+  const NAMES = ["鸡兔同笼", "植树问题", "泳池进水"];
+  const HINTS_GUESS = [
+    "先猜鸡和兔各几只（一共 8 个头）。猜得越准，后面越少抬腿。",
+    "30 米的路，每隔 10 米种一棵，两端都种。先猜一共几棵。",
+    "进水管 6 小时灌满，出水管 12 小时放光，两管一起开。先猜几小时灌满。"
+  ];
+  const HINTS_FIX = [
+    "脚不对就戳动物：兔举起前腿装鸡（−2 脚），鸡多蹬两条（+2 脚）。腿会自己放下来！",
+    "树太多会挤出去，按住把它摁回去；树太少会有人掉进空档，把他们捞起来。",
+    "时间不对就去堵漏或拉开下水口。塞子会裂、会弹回去。一直补到准时灌满。"
+  ];
+  const PROBLEMS = [
+    "笼里一共 8 个头、22 只脚。鸡和兔各几只？",
+    "一条路长 30 米，每隔 10 米种一棵，两端都种。一共几棵？",
+    "进水管 6 小时灌满，出水管 12 小时放光。两管同时开，几小时灌满？"
+  ];
+  const PROPER = [
+    "正统解法：假设全是鸡，8 只共 16 只脚，比 22 少 6 只脚，正好是 3 只兔子，所以鸡 5 只、兔 3 只。",
+    "正统解法：两端都种，棵数 = 路长 ÷ 间隔 + 1 = 30÷10+1=4 棵。不是 3 棵。",
+    "正统解法：进水每小时 1/6、放水每小时 1/12，同时开净进水 1/6−1/12=1/12，所以要 12 小时灌满。"
+  ];
+  const TEACHER = [3, 3, 5];
+
+  let dpr = 1, vw = 0, vh = 0;
+  let level = 0, phase = "guess", startedAt = 0;
+  let over = false, won = false, celebrating = false, holdT = 0;
+  let shake = 0, flash = 0, bounceHead = 0, bounceFoot = 0;
+  let particles = [], pops = [], fireworks = [], swimmers = [];
+  let layout = [];
+  let drag = null;
+
+  // L1 guess / fix
+  let gChick = 4, gRab = 4;
+  let chickens = 0, rabbits = 0, animals = [];
+
+  // L2
+  let gTrees = 10, trees = [], fallers = [], extras = [];
+
+  // L3
+  let gHours = 6, water = 0, clock = 0, leaks = [], yank = 0, bell = false;
+
+  function elapsed() { return startedAt ? (performance.now() - startedAt) / 1000 : 0; }
+  function fmtTime(s) {
+    if (s < 10) return (Math.round(s * 10) / 10).toFixed(1) + " 秒";
+    return Math.round(s) + " 秒";
+  }
+
+  function layoutCanvas() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, r.width * dpr);
+    canvas.height = Math.max(1, r.height * dpr);
+    vw = r.width; vh = r.height;
+    rebuildLayout();
+  }
+
+  function rebuildLayout() {
+    layout = [];
+    if (phase !== "guess") return;
+    const y = vh - 168;
+    if (level === 0) {
+      layout.push(slider("chick", 24, y, vw - 48, 0, HEADS, "鸡"));
+      layout.push(slider("rab", 24, y + 72, vw - 48, 0, HEADS, "兔"));
+    } else if (level === 1) {
+      layout.push(slider("trees", 24, y + 30, vw - 48, 1, 8, "棵"));
+    } else {
+      layout.push(slider("hours", 24, y + 30, vw - 48, 1, 24, "小时"));
+    }
+  }
+
+  function slider(id, x, y, w, min, max, unit) {
+    return { type: "slider", id: id, x: x, y: y, w: w, h: 56, min: min, max: max, unit: unit };
+  }
+
+  function sliderVal(id) {
+    if (id === "chick") return gChick;
+    if (id === "rab") return gRab;
+    if (id === "trees") return gTrees;
+    if (id === "hours") return gHours;
+    return 0;
+  }
+  function setSliderVal(id, v) {
+    v = Math.round(v);
+    if (id === "chick") { gChick = clamp(v, 0, HEADS); gRab = HEADS - gChick; }
+    if (id === "rab") { gRab = clamp(v, 0, HEADS); gChick = HEADS - gRab; }
+    if (id === "trees") gTrees = clamp(v, 1, 8);
+    if (id === "hours") gHours = clamp(v, 1, 24);
+  }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  function loadLevel(i) {
+    level = i;
+    phase = "guess";
+    over = false; won = false; celebrating = false; holdT = 0;
+    shake = 0; flash = 0; bounceHead = bounceFoot = 0;
+    particles = []; pops = []; fireworks = []; swimmers = [];
+    drag = null; animals = []; trees = []; fallers = []; extras = []; leaks = [];
+    water = 0; clock = 0; yank = 0;
+    gChick = 4; gRab = 4; gTrees = 3; gHours = 6;
+    startedAt = performance.now();
+    document.getElementById("overlay").classList.remove("show");
+    document.getElementById("hud-level").textContent = String(i + 1);
+    document.getElementById("hud-name").textContent = NAMES[i];
+    document.getElementById("hint").textContent = HINTS_GUESS[i];
+    document.getElementById("btn-guess").disabled = false;
+    document.getElementById("btn-guess").textContent = "就猜这个！";
+    document.getElementById("btn-next").textContent = i >= 2 ? "再来一次" : "下一关";
+    layoutCanvas();
+    draw();
+  }
+
+  function confirmGuess() {
+    if (phase !== "guess" || over) return;
+    phase = "fix";
+    holdT = 0;
+    document.getElementById("hint").textContent = HINTS_FIX[level];
+    document.getElementById("btn-guess").disabled = true;
+    if (level === 0) startCage();
+    else if (level === 1) startRoad();
+    else startPool();
+    rebuildLayout();
+    draw();
+  }
+
+  function cageRect() {
+    return { x: 16, y: 100, w: vw - 32, h: Math.max(180, vh - 124) };
+  }
+
+  function startCage() {
+    chickens = gChick; rabbits = gRab; animals = [];
+    const cage = cageRect();
+    const bag = [];
+    let cLeft = chickens, rLeft = rabbits;
+    while (cLeft || rLeft) {
+      if (cLeft) { bag.push("c"); cLeft--; }
+      if (rLeft) { bag.push("r"); rLeft--; }
+    }
+    const cols = Math.min(4, Math.max(2, bag.length));
+    const rows = Math.ceil(bag.length / cols);
+    for (let i = 0; i < bag.length; i++) {
+      const col = i % cols, row = Math.floor(i / cols);
+      const cw = (cage.w - 16) / cols, ch = (cage.h - 16) / rows;
+      animals.push({
+        kind: bag[i], lift: 0, liftWait: 0, hop: 0, smack: 0,
+        x: cage.x + 8 + cw * (col + 0.5),
+        y: cage.y + 10 + ch * (row + 0.55),
+        vx: (Math.random() * 2 - 1) * 28,
+        vy: (Math.random() * 2 - 1) * 22,
+        pop: 1.15
+      });
+    }
+  }
+
+  function animalSize() {
+    const c = cageRect();
+    return Math.min(36, Math.max(28, Math.min(c.w / 5.1, c.h / 4.4)));
+  }
+  function wobbling(a) {
+    return a.lift > 0.08 && (a.liftWait || 0) <= WOBBLE;
+  }
+  function wobbleWindow(a) {
+    return a.lift > 0.08 && (a.liftWait || 0) > 0 && (a.liftWait || 0) <= WOBBLE;
+  }
+  function anyRabbitUp() {
+    for (let i = 0; i < animals.length; i++) {
+      if (animals[i].kind === "r" && animals[i].lift > 0.08) return animals[i];
+    }
+    return null;
+  }
+  function armAnimal(a, steady) {
+    a.lift = 1;
+    a.liftWait = LIFT_HOLD;
+    a.hop = 1;
+    a.smack = 1;
+    a.pop = 1.25;
+    bounceFoot = 1;
+    const y = a.y - animalSize() * 1.35;
+    pop(a.x, y, steady ? "稳住！" : (a.kind === "r" ? "心虚…" : "多两条！"));
+    bits(a.x, a.y, a.kind === "r" ? "#ff9ec8" : "#ffe14a", 8);
+    shake = 0.25;
+  }
+
+  function lifted(kind) {
+    let s = 0;
+    for (const a of animals) if (a.kind === kind && a.lift > 0.12) s += Math.min(1, a.lift);
+    return s;
+  }
+  function curFeet() {
+    return chickens * 2 + rabbits * 4 - 2 * lifted("r") + 2 * lifted("c");
+  }
+  function feetOk() { return Math.abs(curFeet() - FEET) < 0.35 && chickens + rabbits === HEADS; }
+
+  function startRoad() {
+    trees = []; fallers = []; extras = [];
+    const n = gTrees;
+    if (n <= TREE_ANS) {
+      for (let i = 0; i < n; i++) trees.push({ x: i * ROAD_GAP, extra: false, hold: 0, rot: 0 });
+      const missing = TREE_ANS - n;
+      for (let k = 0; k < missing; k++) {
+        const gx = n * ROAD_GAP + k * ROAD_GAP + ROAD_GAP * 0.5;
+        fallers.push({ x: Math.min(ROAD_LEN - 4, gx), y: 0, vy: 0, hold: 0, wave: Math.random() * 6 });
+      }
+    } else {
+      for (let i = 0; i < TREE_ANS; i++) trees.push({ x: i * ROAD_GAP, extra: false, hold: 0, rot: 0 });
+      const extraN = n - TREE_ANS;
+      for (let k = 0; k < extraN; k++) {
+        const slot = (k + 0.5) * (ROAD_LEN / extraN);
+        extras.push({ x: slot, hold: 0, rot: (Math.random() - 0.5) * 0.8, side: k % 2 ? 1 : -1, pop: 1 });
+      }
+    }
+  }
+
+  function roadStable() {
+    for (const f of fallers) if (f.hold <= 0.2) return false;
+    for (const e of extras) if (e.hold <= 0.2) return false;
+    return true;
+  }
+
+  function startPool() {
+    water = 0; clock = 0; yank = 0; bell = false; swimmers = []; leaks = [];
+    const err = Math.abs(gHours - POOL_ANS);
+    if (gHours < POOL_ANS) {
+      const nLeaks = 1 + Math.min(5, Math.round(err / 2));
+      for (let i = 0; i < nLeaks; i++) {
+        leaks.push({ x: 0.22 + (i % 3) * 0.25, y: 0.72 + Math.floor(i / 3) * 0.1, open: 0.9, kind: i === 0 ? "drain" : "crack" });
+      }
+    } else if (gHours === POOL_ANS) {
+      leaks.push({ x: 0.5, y: 0.78, open: 1, kind: "drain" });
+    } else {
+      leaks.push({ x: 0.5, y: 0.78, open: 0.3, kind: "drain" });
+      yank = 0.25;
+    }
+  }
+
+  function leakOpen() {
+    let s = 0, w = 0;
+    for (const L of leaks) { s += L.open; w += 1; }
+    return w ? s / w : 1;
+  }
+
+  function netRate() {
+    // pools per game-hour
+    const inflow = 1 / IN_H;
+    const drain = (1 / OUT_H) * (leaks[0] ? leaks[0].open : 1);
+    let extra = 0;
+    for (let i = 1; i < leaks.length; i++) extra += leaks[i].open * (1 / 30);
+    const yankOut = (gHours > POOL_ANS ? yank * Math.max(0, (1 / POOL_ANS) - (1 / gHours)) : 0);
+    return inflow - drain - extra - yankOut;
+  }
+
+  function poolOnTarget() {
+    const full = water >= 0.97 && water <= 1.15;
+    const timeOk = Math.abs(clock - gHours) <= 0.6;
+    return bell || (full && timeOk);
+  }
+
+  function maybeWin() {
+    if (over || phase !== "fix") { holdT = 0; return; }
+    let ok = false;
+    if (level === 0) ok = feetOk();
+    else if (level === 1) ok = roadStable();
+    else ok = poolOnTarget();
+    if (ok) {
+      holdT += 1 / 60; // will be replaced by real dt in tick
+    } else holdT = 0;
+  }
+
+  function winLevel() {
+    if (over) return;
+    over = true; won = true; celebrating = true; shake = 1; flash = 1;
+    for (let i = 0; i < 18; i++) boom(40 + Math.random() * (vw - 80), 50 + Math.random() * vh * 0.4);
+    document.getElementById("win-title").textContent = "算完了！";
+    document.getElementById("win-proper").textContent = PROPER[level];
+    document.getElementById("win-roast").textContent = "你用了 " + fmtTime(elapsed()) + "，老师用了 " + TEACHER[level] + " 秒。";
+    document.getElementById("btn-next").textContent = level >= 2 ? "再来一次" : "下一关";
+    setTimeout(function () {
+      if (over && won) document.getElementById("overlay").classList.add("show");
+    }, 650);
+  }
+
+  function boom(x, y) {
+    const cols = ["#ff3d7a", "#ffe14a", "#2eb6ff", "#7cff3a", "#ff8a1a", "#fff"];
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 80 + Math.random() * 220;
+      fireworks.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: 1, col: cols[i % cols.length], r: 3 + Math.random() * 3 });
+    }
+  }
+  function bits(x, y, col, n) {
+    for (let i = 0; i < n; i++) {
+      particles.push({ x: x, y: y, vx: (Math.random() - 0.5) * 160, vy: -40 - Math.random() * 140, t: 1, col: col, r: 2 + Math.random() * 3 });
+    }
+  }
+  function pop(x, y, text) {
+    pops.push({ x: x, y: y, t: 1, text: text, rot: (Math.random() - 0.5) * 0.5 });
+  }
+
+  function tapFix(x, y) {
+    if (phase !== "fix" || over) return false;
+    if (level === 0) {
+      const tooMany = curFeet() > FEET + 0.2;
+      const tooFew = curFeet() < FEET - 0.2;
+      let best = -1, bd = 62;
+      for (let i = 0; i < animals.length; i++) {
+        const a = animals[i];
+        const d = Math.hypot(a.x - x, a.y - y);
+        if (d < bd) {
+          if (tooMany && a.kind !== "r") continue;
+          if (tooFew && a.kind !== "c") continue;
+          if (!tooMany && !tooFew) {
+            // already close; allow refreshing the needed type
+            const needDown = (chickens * 2 + rabbits * 4) > FEET;
+            if (needDown && a.kind !== "r") continue;
+            if (!needDown && a.kind !== "c") continue;
+          }
+          bd = d; best = i;
+        }
+      }
+      // if they missed, pick nearest valid
+      if (best < 0) {
+        bd = 120;
+        for (let i = 0; i < animals.length; i++) {
+          const a = animals[i];
+          const needR = (chickens * 2 + rabbits * 4 - FEET) > 0;
+          if (needR && a.kind !== "r") continue;
+          if (!needR && a.kind !== "c") continue;
+          const d = Math.hypot(a.x - x, a.y - y);
+          if (d < bd) { bd = d; best = i; }
+        }
+      }
+      if (best >= 0) {
+        const a = animals[best];
+        const steady = a.lift > 0.08 && (a.liftWait || 0) <= WOBBLE;
+        armAnimal(a, steady);
+        return true;
+      }
+    } else if (level === 1) {
+      const rp = roadMap();
+      let hit = false;
+      for (const e of extras) {
+        const p = rp.toS(e.x);
+        if (Math.hypot(p.x - x, p.y - y) < 52) {
+          e.hold = 1; e.pop = 1.3; pop(p.x, p.y - 18, "摁回去！"); hit = true;
+        }
+      }
+      for (const f of fallers) {
+        const p = rp.toS(f.x);
+        const fy = p.y + f.y;
+        if (Math.hypot(p.x - x, fy - y) < 56) {
+          f.hold = 1; f.y = Math.min(f.y, 8); f.vy = 0;
+          pop(p.x, fy - 16, "捞起来！"); hit = true;
+        }
+      }
+      if (hit) { shake = 0.25; return true; }
+    } else if (level === 2) {
+      // plug leaks if guess too short; yank drain if guess too long
+      let hit = false;
+      if (gHours <= POOL_ANS) {
+        for (const L of leaks) {
+          const px = L.x * vw, py = L.y * vh;
+          if (Math.hypot(px - x, py - y) < 54) {
+            L.open = 0;
+            pop(px, py - 16, L.kind === "drain" ? "堵住！" : "补上！");
+            bits(px, py, "#2eb6ff", 7);
+            hit = true;
+          }
+        }
+      } else {
+        const drain = leaks[0];
+        const px = drain ? drain.x * vw : vw / 2, py = drain ? drain.y * vh : vh * 0.75;
+        if (Math.hypot(px - x, py - y) < 50 || y > vh * 0.62) {
+          yank = 1;
+          if (drain) drain.open = 1;
+          pop(px, py - 16, "拉开！");
+          hit = true;
+        }
+      }
+      if (hit) { shake = 0.2; return true; }
+    }
+    return false;
+  }
+
+  function roadMap() {
+    const x0 = 24, x1 = vw - 24, y = vh * 0.52;
+    return {
+      toS: function (meters) {
+        return { x: x0 + (meters / ROAD_LEN) * (x1 - x0), y: y };
+      },
+      y: y, x0: x0, x1: x1
+    };
+  }
+
+  // ---------- drawing ----------
+  function round(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function wrap(text, x, y, maxW, lh) {
+    const chars = text.split("");
+    let line = "", lines = [];
+    for (const ch of chars) {
+      const t = line + ch;
+      if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = ch; }
+      else line = t;
+    }
+    if (line) lines.push(line);
+    const y0 = y - ((lines.length - 1) * lh) / 2;
+    for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], x, y0 + i * lh);
+  }
+  function banner(text, y, h) {
+    const w = Math.min(vw - 20, 366);
+    h = h || 58;
+    round((vw - w) / 2, y, w, h, 14);
+    ctx.fillStyle = "#fff"; ctx.fill();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = "#1c1220";
+    ctx.font = "700 14px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    wrap(text, vw / 2, y + h / 2, w - 18, 17);
+  }
+  function drawSlider(s) {
+    const val = sliderVal(s.id);
+    const t = (val - s.min) / (s.max - s.min);
+    ctx.fillStyle = "#1c1220";
+    ctx.font = "800 16px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    ctx.fillText(s.unit + "  " + val, s.x, s.y - 4);
+    const mid = s.y + s.h * 0.55;
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.moveTo(s.x + 8, mid); ctx.lineTo(s.x + s.w - 8, mid); ctx.stroke();
+    ctx.strokeStyle = "#ffe14a"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(s.x + 8, mid); ctx.lineTo(s.x + 8 + t * (s.w - 16), mid); ctx.stroke();
+    const kx = s.x + 8 + t * (s.w - 16), ky = mid;
+    ctx.beginPath(); ctx.arc(kx, ky, 18, 0, Math.PI * 2);
+    ctx.fillStyle = "#ff3d7a"; ctx.fill();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3; ctx.stroke();
+    // +/-
+    function chip(x, label) {
+      round(x - 20, s.y, 40, 28, 8);
+      ctx.fillStyle = "#fff"; ctx.fill();
+      ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.fillStyle = "#1c1220";
+      ctx.font = "800 18px sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(label, x, s.y + 15);
+    }
+    // plus minus on the right of label line already crowded; use ends
+    s.minus = { x: s.x, y: s.y, w: 44, h: s.h };
+    s.plus = { x: s.x + s.w - 44, y: s.y, w: 44, h: s.h };
+  }
+
+  function drawChicken(a) {
+    const lift = a.lift || 0;
+    const s = animalSize() * (a.pop || 1);
+    const tnow = performance.now() / 1000;
+    ctx.save();
+    ctx.translate(a.x, a.y);
+    if ((a.hop || 0) > 0) ctx.translate(0, -Math.sin(a.hop * Math.PI) * s * 0.65);
+    ctx.fillStyle = "#ffd000";
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(0, s * 0.1, s * 1.25, s * 0.95, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(s * 0.95, -s * 0.55, s * 0.62, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // comb
+    ctx.fillStyle = "#ff3d7a";
+    ctx.beginPath();
+    ctx.moveTo(s * 0.7, -s * 1.05);
+    ctx.lineTo(s * 0.85, -s * 1.55);
+    ctx.lineTo(s * 1.05, -s * 1.15);
+    ctx.lineTo(s * 1.2, -s * 1.5);
+    ctx.lineTo(s * 1.35, -s * 1.05);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // beak
+    ctx.fillStyle = "#ff8a1a";
+    ctx.beginPath();
+    ctx.moveTo(s * 1.45, -s * 0.55);
+    ctx.lineTo(s * 2.05, -s * 0.38);
+    ctx.lineTo(s * 1.45, -s * 0.2);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // side-eye the guilty rabbits
+    const up = anyRabbitUp();
+    const look = up && up !== a ? (up.x > a.x ? 1 : -1) : 0;
+    const ex = s * 1.12 + look * s * 0.12;
+    const ey = -s * 0.62;
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.ellipse(ex, ey, s * 0.2, s * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#1c1220";
+    ctx.beginPath(); ctx.arc(ex + look * s * 0.08, ey + (look ? 0 : 0), s * 0.09, 0, Math.PI * 2); ctx.fill();
+    if (look) {
+      // unimpressed brow
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(ex - s * 0.18, ey - s * 0.28);
+      ctx.lineTo(ex + s * 0.2, ey - s * 0.18);
+      ctx.stroke();
+    }
+    // mouth: smack or plain
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    if ((a.smack || 0) > 0.15) {
+      ctx.fillStyle = "#ff3d7a";
+      ctx.beginPath(); ctx.ellipse(s * 1.15, -s * 0.28, s * 0.18, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.moveTo(s * 1.05, -s * 0.28); ctx.quadraticCurveTo(s * 1.2, -s * 0.18, s * 1.32, -s * 0.28);
+      ctx.stroke();
+    }
+    // legs + optional extras
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.25, s * 0.9); ctx.lineTo(-s * 0.3, s * 1.45);
+    ctx.moveTo(s * 0.35, s * 0.9); ctx.lineTo(s * 0.4, s * 1.45);
+    ctx.stroke();
+    if (lift > 0.08) {
+      const u = lift;
+      const wob = wobbling(a);
+      const j = wob ? Math.sin(tnow * 16) * s * 0.15 : 0;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.7, s * 0.2); ctx.lineTo(-s * (0.7 + 1.15 * u) + j, s * (0.2 - 1.0 * u));
+      ctx.moveTo(s * 0.8, s * 0.15); ctx.lineTo(s * (0.8 + 1.15 * u) - j, s * (0.15 - 1.0 * u));
+      ctx.stroke();
+      ctx.fillStyle = "#ff3d7a";
+      ctx.font = "800 " + Math.round(s * 0.42) + "px \"PingFang SC\", sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("？？", 0, -s * 1.7);
+    }
+    ctx.restore();
+  }
+
+  function drawRabbit(a) {
+    const lift = a.lift || 0;
+    const s = animalSize() * (a.pop || 1);
+    const tnow = performance.now() / 1000;
+    const wait = a.liftWait || 0;
+    const wob = wobbling(a);
+    const windowOn = wobbleWindow(a);
+    ctx.save();
+    ctx.translate(a.x, a.y);
+    if ((a.hop || 0) > 0) ctx.translate(0, -Math.sin(a.hop * Math.PI) * s * 0.65);
+    if (lift > 0.08) {
+      ctx.translate(0, -s * 0.5 * lift);
+      let rot = -0.2 * lift;
+      if (wob) {
+        rot += Math.sin(tnow * 17) * 0.42;
+        ctx.translate(Math.sin(tnow * 19) * s * 0.2, Math.cos(tnow * 15) * s * 0.1);
+      } else {
+        ctx.translate(Math.sin(tnow * 9) * s * 0.04, 0);
+      }
+      ctx.rotate(rot);
+    }
+    ctx.fillStyle = "#ffe8f0";
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3;
+    // ears
+    ctx.beginPath(); ctx.ellipse(-s * 0.5, -s * 1.45, s * 0.28, s * 0.85, -0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(s * 0.28, -s * 1.5, s * 0.28, s * 0.85, 0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#ff9ec8";
+    ctx.beginPath(); ctx.ellipse(-s * 0.5, -s * 1.4, s * 0.12, s * 0.5, -0.25, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(s * 0.28, -s * 1.45, s * 0.12, s * 0.5, 0.25, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ffe8f0";
+    ctx.beginPath(); ctx.ellipse(0, s * 0.15, s * 1.15, s * 0.95, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(s * 0.12, -s * 0.7, s * 0.62, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // face
+    if (lift > 0.08) {
+      if (wob) {
+        // panicked wide eyes
+        ctx.fillStyle = "#fff";
+        ctx.beginPath(); ctx.ellipse(-s * 0.08, -s * 0.78, s * 0.2, s * 0.24, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(s * 0.38, -s * 0.78, s * 0.2, s * 0.24, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(-s * 0.08, -s * 0.78, s * 0.2, s * 0.24, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "#1c1220";
+        ctx.beginPath(); ctx.arc(-s * 0.08, -s * 0.74, s * 0.1, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(s * 0.38, -s * 0.74, s * 0.1, 0, Math.PI * 2); ctx.fill();
+        // open mouth
+        ctx.fillStyle = "#ff3d7a";
+        ctx.beginPath(); ctx.ellipse(s * 0.16, -s * 0.42, s * 0.16, s * 0.14, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = "#ff3d7a";
+        ctx.font = "800 " + Math.round(s * 0.4) + "px \"PingFang SC\", sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(windowOn ? "要掉了！" : "撑不住", 0, -s * 2.15);
+      } else {
+        // 心虚: looking away
+        ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.15, -s * 0.88); ctx.lineTo(s * 0.08, -s * 0.72);
+        ctx.moveTo(s * 0.28, -s * 0.9); ctx.lineTo(s * 0.52, -s * 0.7);
+        ctx.stroke();
+        ctx.fillStyle = "#ff3d7a";
+        ctx.font = "800 " + Math.round(s * 0.42) + "px \"PingFang SC\", sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("心虚…", 0, -s * 2.15);
+      }
+      // sweat
+      const drops = wob ? 3 : 2;
+      ctx.fillStyle = "#2eb6ff";
+      for (let k = 0; k < drops; k++) {
+        const sx = s * (0.7 + k * 0.18), sy = -s * (0.95 - k * 0.15) + (wob ? Math.sin(tnow * 14 + k) * 3 : 0);
+        ctx.beginPath(); ctx.ellipse(sx, sy, 3.2, 5, 0.25, 0, Math.PI * 2); ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = "#1c1220";
+      ctx.beginPath(); ctx.arc(-s * 0.05, -s * 0.78, s * 0.08, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(s * 0.35, -s * 0.78, s * 0.08, 0, Math.PI * 2); ctx.fill();
+      if ((a.smack || 0) > 0.15) {
+        ctx.fillStyle = "#ff3d7a";
+        ctx.beginPath(); ctx.ellipse(s * 0.16, -s * 0.48, s * 0.16, s * 0.1, 0, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = "#ff3d7a";
+        ctx.beginPath(); ctx.ellipse(s * 0.16, -s * 0.48, s * 0.16, s * 0.09, 0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // legs
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3.2;
+    if (lift > 0.08) {
+      const u = lift;
+      const flail = wob ? Math.sin(tnow * 20) : 0;
+      // hind legs (standing, shaky)
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.3, s * 0.9); ctx.lineTo(-s * 0.38 + flail * s * 0.08, s * 1.5);
+      ctx.moveTo(s * 0.25, s * 0.9); ctx.lineTo(s * 0.38 - flail * s * 0.08, s * 1.5);
+      ctx.stroke();
+      // front legs up, flailing when wobbling
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.55, -s * 0.05);
+      ctx.lineTo(-s * (0.55 + 0.25 * u) + flail * s * 0.55, -s * (1.15 * u + 0.25));
+      ctx.moveTo(s * 0.6, -s * 0.05);
+      ctx.lineTo(s * (0.6 + 0.2 * u) - flail * s * 0.55, -s * (1.15 * u + 0.25));
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.55, s * 0.8); ctx.lineTo(-s * 0.7, s * 1.4);
+      ctx.moveTo(-s * 0.15, s * 0.9); ctx.lineTo(-s * 0.15, s * 1.4);
+      ctx.moveTo(s * 0.2, s * 0.9); ctx.lineTo(s * 0.2, s * 1.4);
+      ctx.moveTo(s * 0.55, s * 0.8); ctx.lineTo(s * 0.7, s * 1.4);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawTree(p, crooked) {
+    const sc = 2.15;
+    const tnow = performance.now() / 1000;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    if (crooked) ctx.rotate((p.rot || 0.4) + Math.sin(tnow * 6) * 0.08);
+    ctx.fillStyle = "#6a3a18";
+    ctx.fillRect(-5 * sc / 2, 0, 5 * sc, 20 * sc);
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3; ctx.strokeRect(-5 * sc / 2, 0, 5 * sc, 20 * sc);
+    ctx.fillStyle = "#3ecf4a";
+    ctx.beginPath(); ctx.arc(0, -10 * sc * 0.35, 14 * sc, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3; ctx.stroke();
+    // goofy face
+    ctx.fillStyle = "#1c1220";
+    const ey = -10 * sc * 0.35;
+    ctx.beginPath(); ctx.arc(-6 * sc * 0.45, ey - 2, 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(6 * sc * 0.45, ey - 2, 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    if (crooked) {
+      ctx.moveTo(-6, ey + 8); ctx.quadraticCurveTo(0, ey + 2, 6, ey + 8);
+    } else {
+      ctx.moveTo(-6, ey + 6); ctx.quadraticCurveTo(0, ey + 12, 6, ey + 6);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  function drawPerson(x, y, falling) {
+    const sc = 2.1;
+    const tnow = performance.now() / 1000;
+    ctx.save();
+    ctx.translate(x, y);
+    if (falling) ctx.rotate(0.5 + Math.sin(tnow * 10) * 0.25);
+    ctx.fillStyle = "#ff8a1a";
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, -12 * sc * 0.85, 8 * sc * 0.75, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, -4 * sc * 0.7); ctx.lineTo(0, 8 * sc * 0.85);
+    const flap = falling ? Math.sin(tnow * 14) * 10 : 0;
+    ctx.moveTo(0, 0); ctx.lineTo(-10 * sc * 0.7 - flap, 6 * sc * 0.7);
+    ctx.moveTo(0, 0); ctx.lineTo(10 * sc * 0.7 + flap, 6 * sc * 0.7);
+    ctx.moveTo(0, 8 * sc * 0.85); ctx.lineTo(-7 * sc * 0.7, 18 * sc * 0.8);
+    ctx.moveTo(0, 8 * sc * 0.85); ctx.lineTo(7 * sc * 0.7, 18 * sc * 0.8);
+    ctx.stroke();
+    // face
+    ctx.fillStyle = "#1c1220";
+    ctx.beginPath(); ctx.arc(-3.2, -12, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(3.2, -12, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ff3d7a";
+    ctx.font = "800 16px \"PingFang SC\", sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(falling ? "啊啊啊" : "谢谢！", 0, -28);
+    ctx.restore();
+  }
+
+  function drawGuess() {
+    const g = ctx.createLinearGradient(0, 0, 0, vh);
+    g.addColorStop(0, "#7ad7ff"); g.addColorStop(1, "#fff3a0");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, vw, vh);
+    banner(PROBLEMS[level], 12, 66);
+    ctx.fillStyle = "#1c1220";
+    ctx.font = "800 15px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("凭感觉先猜一个！", vw / 2, 96);
+    if (level === 0) {
+      ctx.font = "800 42px \"Trebuchet MS\", \"Noto Sans SC\", sans-serif";
+      ctx.fillText("鸡 " + gChick + "   兔 " + gRab, vw / 2, 150);
+      ctx.font = "700 16px \"PingFang SC\", sans-serif";
+      ctx.fillText("头 " + (gChick + gRab) + " · 脚 " + (gChick * 2 + gRab * 4) + "（目标 8 / 22）", vw / 2, 186);
+    } else if (level === 1) {
+      ctx.font = "800 56px \"Trebuchet MS\", sans-serif";
+      ctx.fillText(String(gTrees), vw / 2, 160);
+      ctx.font = "700 20px \"PingFang SC\", sans-serif";
+      ctx.fillText("棵树", vw / 2, 198);
+    } else {
+      ctx.font = "800 56px \"Trebuchet MS\", sans-serif";
+      ctx.fillText(String(gHours), vw / 2, 160);
+      ctx.font = "700 20px \"PingFang SC\", sans-serif";
+      ctx.fillText("小时", vw / 2, 198);
+    }
+    for (const s of layout) if (s.type === "slider") drawSlider(s);
+  }
+
+  function holdBar(ok) {
+    if (holdT <= 0 && !ok) return;
+    const w = Math.min(220, vw - 40), h = 14;
+    const x = (vw - w) / 2, y = 86;
+    round(x, y, w, h, 7);
+    ctx.fillStyle = "#fff"; ctx.fill();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 2; ctx.stroke();
+    const p = Math.min(1, holdT / HOLD_NEED);
+    if (p > 0) {
+      ctx.save();
+      ctx.beginPath();
+      round(x + 2, y + 2, (w - 4) * p, h - 4, 5);
+      ctx.clip();
+      ctx.fillStyle = "#7cff3a";
+      ctx.fillRect(x, y, w * p + 8, h);
+      ctx.restore();
+    }
+    ctx.fillStyle = "#1c1220";
+    ctx.font = "700 10px \"PingFang SC\", sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(ok ? "稳住……" : "", vw / 2, y - 6);
+  }
+
+  function drawL1Fix() {
+    const g = ctx.createLinearGradient(0, 0, 0, vh);
+    g.addColorStop(0, "#7ad7ff"); g.addColorStop(1, "#fff3a0");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, vw, vh);
+    const cage = cageRect();
+    round(cage.x, cage.y, cage.w, cage.h, 16);
+    ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.fill();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 4; ctx.stroke();
+    ctx.strokeStyle = "rgba(28,18,32,0.2)"; ctx.lineWidth = 2;
+    for (let i = 1; i < 6; i++) {
+      ctx.beginPath(); ctx.moveTo(cage.x + i * cage.w / 6, cage.y); ctx.lineTo(cage.x + i * cage.w / 6, cage.y + cage.h); ctx.stroke();
+    }
+    banner(PROBLEMS[0], 8, 52);
+    for (const a of animals) {
+      if (a.kind === "c") drawChicken(a); else drawRabbit(a);
+    }
+    const okF = feetOk();
+    const hs = 1 + bounceHead * 0.3, fs = 1 + bounceFoot * 0.3;
+    ctx.save(); ctx.translate(vw * 0.28, 74); ctx.scale(hs, hs);
+    round(-60, -16, 120, 32, 10);
+    ctx.fillStyle = "#fff"; ctx.fill(); ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = "#1c1220"; ctx.font = "800 16px \"Trebuchet MS\", sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("头 " + (chickens + rabbits) + " / " + HEADS, 0, 1);
+    ctx.restore();
+    ctx.save(); ctx.translate(vw * 0.72, 74); ctx.scale(fs, fs);
+    round(-60, -16, 120, 32, 10);
+    ctx.fillStyle = okF ? "#7cff3a" : "#fff"; ctx.fill();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = "#1c1220"; ctx.font = "800 16px \"Trebuchet MS\", sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("脚 " + Math.round(curFeet()) + " / " + FEET, 0, 1);
+    ctx.restore();
+    holdBar(okF);
+    const need = (chickens * 2 + rabbits * 4) - FEET;
+    ctx.font = "700 13px \"PingFang SC\", sans-serif";
+    ctx.textAlign = "center"; ctx.fillStyle = "#1c1220";
+    let tip = "戳兔子让它举手装鸡，或戳鸡让它多蹬腿。";
+    if (need > 0.4) tip = "脚太多了！戳兔子，让它举起前腿装鸡。";
+    else if (need < -0.4) tip = "脚不够！戳鸡，让它再蹬出两条腿。";
+    else tip = "对上了，稳住别让腿掉下来！";
+    ctx.fillText(tip, vw / 2, vh - 14);
+  }
+
+  function drawL2Fix() {
+    const g = ctx.createLinearGradient(0, 0, 0, vh);
+    g.addColorStop(0, "#7ad7ff"); g.addColorStop(0.45, "#b8ecff"); g.addColorStop(0.45, "#6dce45"); g.addColorStop(1, "#3a9a32");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, vw, vh);
+    banner(PROBLEMS[1], 8, 52);
+    const rp = roadMap();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 28; ctx.lineCap = "butt";
+    ctx.beginPath(); ctx.moveTo(rp.x0 - 4, rp.y + 16); ctx.lineTo(rp.x1 + 4, rp.y + 16); ctx.stroke();
+    ctx.strokeStyle = "#555"; ctx.lineWidth = 22;
+    ctx.beginPath(); ctx.moveTo(rp.x0 - 4, rp.y + 10); ctx.lineTo(rp.x1 + 4, rp.y + 10); ctx.stroke();
+    ctx.strokeStyle = "#ffe14a"; ctx.lineWidth = 2; ctx.setLineDash([10, 10]);
+    ctx.beginPath(); ctx.moveTo(rp.x0, rp.y + 16); ctx.lineTo(rp.x1, rp.y + 16); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#1c1220";
+    ctx.font = "700 14px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("0 米", rp.x0, rp.y + 42);
+    ctx.fillText(ROAD_LEN + " 米", rp.x1, rp.y + 42);
+    for (const t of trees) {
+      const p = rp.toS(t.x);
+      drawTree({ x: p.x, y: p.y - 2, rot: 0 }, false);
+    }
+    for (const e of extras) {
+      const p = rp.toS(e.x);
+      const drift = (1 - e.hold) * 28 * e.side;
+      drawTree({ x: p.x + drift, y: p.y - 4, rot: e.rot * (1.2 - e.hold) }, true);
+    }
+    for (const f of fallers) {
+      const p = rp.toS(f.x);
+      drawPerson(p.x, p.y + 8 + f.y, f.hold < 0.25);
+    }
+    holdBar(roadStable());
+    ctx.fillStyle = "#1c1220";
+    ctx.font = "800 16px \"PingFang SC\", sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("你猜 " + gTrees + " 棵   （场面已经乱了）", vw / 2, 78);
+  }
+
+  function drawL3Fix() {
+    const g = ctx.createLinearGradient(0, 0, 0, vh);
+    g.addColorStop(0, "#7ad7ff"); g.addColorStop(1, "#2eb6ff");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, vw, vh);
+    banner(PROBLEMS[2], 8, 58);
+    const px = 30, py = 150, pw = vw - 60, ph = vh - 260;
+    // pool shell
+    round(px, py, pw, ph, 18);
+    ctx.fillStyle = "#fff"; ctx.fill();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 4; ctx.stroke();
+    const levelY = py + ph - Math.min(1.05, Math.max(0, water)) * (ph - 8);
+    ctx.save();
+    ctx.beginPath(); round(px + 3, py + 3, pw - 6, ph - 6, 16); ctx.clip();
+    ctx.fillStyle = "rgba(46,150,255,0.75)";
+    ctx.fillRect(px, levelY, pw, py + ph - levelY + 4);
+    // waves
+    ctx.strokeStyle = "rgba(255,255,255,0.6)"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = px; x <= px + pw; x += 8) {
+      const yy = levelY + Math.sin(x * 0.08 + clock * 8) * 3;
+      if (x === px) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    }
+    ctx.stroke();
+    for (const s of swimmers) {
+      const sx = px + 40 + s.x * (pw - 80);
+      const sy = levelY + 28 + Math.sin(s.ph) * 6;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(Math.sin(s.ph) * 0.25);
+      ctx.fillStyle = "#ffe14a";
+      ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#1c1220";
+      ctx.beginPath(); ctx.arc(-5, -2, 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(5, -2, 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ff3d7a";
+      ctx.beginPath(); ctx.ellipse(0, 6, 5, 3, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 3;
+      const arm = Math.sin(s.ph * 2) * 14;
+      ctx.beginPath(); ctx.moveTo(-14, 4); ctx.lineTo(-26, arm); ctx.moveTo(14, 4); ctx.lineTo(26, -arm); ctx.stroke();
+      ctx.fillStyle = "#ff3d7a";
+      ctx.font = "800 13px \"PingFang SC\", sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("还游呢", 0, -22);
+      ctx.restore();
+    }
+    ctx.restore();
+    ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 4;
+    round(px, py, pw, ph, 18); ctx.stroke();
+
+    // inlet pipe
+    ctx.fillStyle = "#ff8a1a";
+    ctx.fillRect(px + pw - 18, py - 36, 16, 40);
+    ctx.strokeStyle = "#1c1220"; ctx.strokeRect(px + pw - 18, py - 36, 16, 40);
+    ctx.fillStyle = "#1c1220";
+    ctx.font = "700 11px \"PingFang SC\", sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText("进水", px + pw - 22, py - 20);
+
+    for (const L of leaks) {
+      const x = L.x * vw, y = L.y * vh;
+      ctx.beginPath(); ctx.arc(x, y, 34, 0, Math.PI * 2);
+      ctx.fillStyle = L.open > 0.35 ? "#ff3d7a" : "#7cff3a";
+      ctx.fill(); ctx.strokeStyle = "#1c1220"; ctx.lineWidth = 4; ctx.stroke();
+      ctx.fillStyle = "#1c1220";
+      ctx.font = "800 15px \"PingFang SC\", sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(L.kind === "drain" ? (gHours > POOL_ANS ? "拉开" : "下水道") : "裂缝", x, y);
+      if (L.open > 0.3) {
+        ctx.strokeStyle = "#2eb6ff"; ctx.lineWidth = 4;
+        for (let k = 0; k < 3; k++) {
+          ctx.beginPath(); ctx.moveTo(x - 10 + k * 10, y + 26); ctx.lineTo(x - 14 + k * 10, y + 48 + L.open * 16); ctx.stroke();
+        }
+      }
+    }
+    holdBar(poolOnTarget());
+    ctx.fillStyle = "#1c1220";
+    ctx.font = "800 15px \"PingFang SC\", sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("你猜 " + gHours + " 小时   已经过 " + (Math.min(clock, gHours + 3)).toFixed(1) + " 小时   水 " + Math.round(Math.min(water, 1.2) * 100) + "%", vw / 2, 84);
+    const tip = gHours < POOL_ANS ? "猜快了，快堵住那些会裂开的塞子！" : (gHours > POOL_ANS ? "猜慢了，拉开下水口，别让水提前满出来。" : "猜得刚刚好，看着灌满就行……也许漏一点点。");
+    ctx.font = "700 13px \"PingFang SC\", sans-serif";
+    ctx.fillText(tip, vw / 2, vh - 14);
+  }
+
+  function drawFX() {
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.t);
+      ctx.fillStyle = p.col;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const p of fireworks) {
+      ctx.globalAlpha = Math.max(0, p.t);
+      ctx.fillStyle = p.col;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    for (const p of pops) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.globalAlpha = Math.max(0, p.t);
+      ctx.font = "800 16px \"PingFang SC\", sans-serif";
+      ctx.textAlign = "center";
+      ctx.lineWidth = 4; ctx.strokeStyle = "#1c1220"; ctx.fillStyle = "#ffe14a";
+      ctx.strokeText(p.text, 0, 0); ctx.fillText(p.text, 0, 0);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
+    const ox = shake ? (Math.random() - 0.5) * 8 * shake : 0;
+    const oy = shake ? (Math.random() - 0.5) * 6 * shake : 0;
+    ctx.save();
+    ctx.translate(ox, oy);
+    if (phase === "guess") drawGuess();
+    else if (level === 0) drawL1Fix();
+    else if (level === 1) drawL2Fix();
+    else drawL3Fix();
+    drawFX();
+    ctx.restore();
+  }
+
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (phase === "fix" && !over) {
+      if (level === 0) {
+        const cage = cageRect();
+        const pad = animalSize() * 1.2;
+        for (const a of animals) {
+          if ((a.liftWait || 0) > 0) a.liftWait = Math.max(0, a.liftWait - dt);
+          else a.lift = Math.max(0, a.lift - dt / LIFT_DOWN);
+          a.hop = Math.max(0, (a.hop || 0) - dt * 3.5);
+          a.smack = Math.max(0, (a.smack || 0) - dt * 4);
+          if (a.lift < 0.55) {
+            a.x += a.vx * dt; a.y += a.vy * dt;
+            if (a.x < cage.x + pad || a.x > cage.x + cage.w - pad) a.vx *= -1;
+            if (a.y < cage.y + pad || a.y > cage.y + cage.h - pad * 0.8) a.vy *= -1;
+          }
+          if (a.pop > 1) a.pop = Math.max(1, a.pop - dt * 3);
+        }
+        bounceFoot = Math.max(0, bounceFoot - dt * 5);
+        bounceHead = Math.max(0, bounceHead - dt * 5);
+        if (feetOk()) holdT += dt; else holdT = 0;
+      } else if (level === 1) {
+        for (const e of extras) {
+          e.hold = Math.max(0, e.hold - dt / DECAY);
+          e.rot += (1 - e.hold) * dt * e.side * 0.4;
+        }
+        for (const f of fallers) {
+          f.hold = Math.max(0, f.hold - dt / DECAY);
+          if (f.hold < 0.2) { f.vy += 220 * dt; f.y += f.vy * dt; }
+          else { f.vy = 0; f.y = Math.max(0, f.y - 80 * dt); }
+          if (f.y > 90) { f.y = -10; f.vy = 20; } // respawn fall
+        }
+        if (roadStable()) holdT += dt; else holdT = 0;
+      } else if (level === 2) {
+        clock += dt / HOUR_SEC;
+        const rate = netRate();
+        water = Math.max(0, Math.min(1.25, water + rate * (dt / HOUR_SEC)));
+        if (gHours < POOL_ANS) {
+          for (const L of leaks) L.open = Math.min(1, L.open + dt / DECAY);
+        } else if (gHours > POOL_ANS) {
+          yank = Math.max(0, yank - dt / DECAY);
+          if (leaks[0]) leaks[0].open = 0.25 + 0.75 * yank;
+        }
+        if (water >= 0.97 && water <= 1.15 && Math.abs(clock - gHours) <= 0.6) {
+          bell = true;
+        }
+        if (bell) {
+          if (water < 0.9 || water > 1.2) bell = false;
+          else water = Math.min(1.04, Math.max(0.99, water));
+        }
+        if (water > 0.72 && leakOpen() > 0.45) {
+          if (swimmers.length < 4 && Math.random() < dt * 1.5) {
+            swimmers.push({ x: Math.random(), ph: Math.random() * 6 });
+          }
+        }
+        for (const s of swimmers) s.ph += dt * 3;
+        if (poolOnTarget()) holdT += dt; else holdT = 0;
+      }
+      if (holdT >= HOLD_NEED) winLevel();
+    }
+    if (celebrating && Math.random() < 0.1) boom(40 + Math.random() * (vw - 80), 50 + Math.random() * 180);
+    shake = Math.max(0, shake - dt * 3);
+    flash = Math.max(0, flash - dt * 0.8);
+    for (const p of particles) { p.t -= dt * 1.8; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; }
+    for (const p of fireworks) { p.t -= dt * 0.9; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 180 * dt; }
+    for (const p of pops) { p.t -= dt * 1.2; p.y -= 28 * dt; }
+    particles = particles.filter(function (p) { return p.t > 0; });
+    fireworks = fireworks.filter(function (p) { return p.t > 0; });
+    pops = pops.filter(function (p) { return p.t > 0; });
+    draw();
+  }
+
+  function eventPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+  function sliderAt(p) {
+    for (const s of layout) {
+      if (s.type !== "slider") continue;
+      if (p.x >= s.x && p.x <= s.x + s.w && p.y >= s.y - 8 && p.y <= s.y + s.h + 8) return s;
+    }
+    return null;
+  }
+  function applySliderDrag(s, x) {
+    const t = clamp((x - (s.x + 8)) / (s.w - 16), 0, 1);
+    setSliderVal(s.id, s.min + t * (s.max - s.min));
+  }
+
+  canvas.addEventListener("pointerdown", function (ev) {
+    ev.preventDefault();
+    try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+    if (over) return;
+    const p = eventPos(ev);
+    if (phase === "guess") {
+      const s = sliderAt(p);
+      if (s) { drag = { id: ev.pointerId, s: s }; applySliderDrag(s, p.x); draw(); }
+      return;
+    }
+    tapFix(p.x, p.y);
+  });
+  canvas.addEventListener("pointermove", function (ev) {
+    if (!drag || drag.id !== ev.pointerId) return;
+    applySliderDrag(drag.s, eventPos(ev).x);
+    draw();
+  });
+  function endPtr(ev) {
+    if (drag && drag.id === ev.pointerId) drag = null;
+    try { canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
+  }
+  canvas.addEventListener("pointerup", endPtr);
+  canvas.addEventListener("pointercancel", endPtr);
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  function skipLevel() {
+    if (over) return;
+    over = true;
+    won = false;
+    celebrating = false;
+    document.getElementById("win-title").textContent = "跑了？";
+    document.getElementById("win-proper").textContent = PROPER[level];
+    document.getElementById("win-roast").textContent = "老师用了 " + TEACHER[level] + " 秒。你选择了跑。";
+    document.getElementById("btn-next").textContent = level >= 2 ? "再来一次" : "下一关";
+    document.getElementById("overlay").classList.add("show");
+  }
+  document.getElementById("btn-reset").addEventListener("click", function () { loadLevel(level); });
+  document.getElementById("btn-guess").addEventListener("click", confirmGuess);
+  document.getElementById("btn-skip").addEventListener("click", skipLevel);
+  document.getElementById("btn-next").addEventListener("click", function () {
+    if (level >= 2) loadLevel(0);
+    else loadLevel(level + 1);
+  });
+  window.addEventListener("resize", function () { layoutCanvas(); draw(); });
+
+  window.__test = {
+    setLevel: function (n) { loadLevel((n | 0) - 1); return this.getState(); },
+    setGuess: function (a, b) {
+      if (level === 0) { gChick = a | 0; gRab = (b == null ? HEADS - gChick : b | 0); }
+      else if (level === 1) gTrees = a | 0;
+      else gHours = a | 0;
+      draw();
+      return this.getState();
+    },
+    confirmGuess: function () { confirmGuess(); return this.getState(); },
+    sliderScreen: function (id) {
+      const s = layout.find(function (x) { return x.id === id; });
+      if (!s) return null;
+      const val = sliderVal(id);
+      const t = (val - s.min) / (s.max - s.min);
+      return { x: s.x + 8 + t * (s.w - 16), y: s.y + s.h * 0.55 };
+    },
+    confirmScreen: function () {
+      const b = document.getElementById("btn-guess").getBoundingClientRect();
+      const c = canvas.getBoundingClientRect();
+      return { x: b.left + b.width / 2 - c.left, y: b.top + b.height / 2 - c.top };
+    },
+    animalScreen: function (kind, index) {
+      const list = animals.filter(function (a) { return a.kind === kind; });
+      const a = list[index || 0];
+      return a ? { x: a.x, y: a.y } : null;
+    },
+    lift: function (kind, index) {
+      const list = animals.filter(function (a) { return a.kind === kind; });
+      const a = list[index || 0];
+      if (!a) return this.getState();
+      armAnimal(a, false);
+      return this.getState();
+    },
+    liftInfo: function (kind, index) {
+      const list = animals.filter(function (a) { return a.kind === kind; });
+      const a = list[index || 0];
+      if (!a) return null;
+      return { lift: a.lift, liftWait: a.liftWait || 0, wobble: wobbleWindow(a), lowering: wobbling(a) && !wobbleWindow(a) };
+    },
+    setLiftWait: function (kind, index, wait) {
+      const list = animals.filter(function (a) { return a.kind === kind; });
+      const a = list[index || 0];
+      if (!a) return null;
+      a.lift = 1;
+      a.liftWait = wait;
+      return this.liftInfo(kind, index);
+    },
+    liftNeeded: function () {
+      if (level === 0) {
+        const diff = (chickens * 2 + rabbits * 4) - FEET;
+        const need = Math.round(Math.abs(diff) / 2);
+        const kind = diff > 0 ? "r" : "c";
+        const list = animals.filter(function (a) { return a.kind === kind; });
+        for (let i = 0; i < need && i < list.length; i++) { list[i].lift = 1; list[i].liftWait = LIFT_HOLD; }
+      } else if (level === 1) {
+        for (const f of fallers) { f.hold = 1; f.y = 0; f.vy = 0; }
+        for (const e of extras) e.hold = 1;
+      } else if (level === 2) {
+        if (gHours < POOL_ANS) for (const L of leaks) L.open = 0;
+        else if (gHours > POOL_ANS) { yank = 1; if (leaks[0]) leaks[0].open = 1; }
+      }
+      return this.getState();
+    },
+    freezeDecay: function () { /* lifts refreshed each frame via maintain */ this._maintain = true; return this.getState(); },
+    maintain: function (on) { this._maintain = !!on; return this.getState(); },
+    setHold: function (t) { holdT = t; if (holdT >= HOLD_NEED) winLevel(); return this.getState(); },
+    jumpPool: function () {
+      water = 1; clock = gHours; bell = true;
+      if (gHours < POOL_ANS) for (const L of leaks) L.open = 0;
+      else if (gHours > POOL_ANS) { yank = 1; if (leaks[0]) leaks[0].open = 1; }
+      return this.getState();
+    },
+    leakScreen: function (i) {
+      const L = leaks[i || 0];
+      return L ? { x: L.x * vw, y: L.y * vh } : null;
+    },
+    fallerScreen: function (i) {
+      const rp = roadMap();
+      const f = fallers[i || 0];
+      if (!f) return null;
+      const p = rp.toS(f.x);
+      return { x: p.x, y: p.y + 8 + f.y };
+    },
+    extraScreen: function (i) {
+      const rp = roadMap();
+      const e = extras[i || 0];
+      if (!e) return null;
+      const p = rp.toS(e.x);
+      return { x: p.x, y: p.y };
+    },
+    hideOverlay: function () { document.getElementById("overlay").classList.remove("show"); draw(); },
+    skip: function () { skipLevel(); return this.getState(); },
+    getState: function () {
+      return {
+        level: level + 1, name: NAMES[level], phase: phase,
+        gChick: gChick, gRab: gRab, gTrees: gTrees, gHours: gHours,
+        chickens: chickens, rabbits: rabbits, heads: chickens + rabbits,
+        feet: curFeet(), feetTarget: FEET, feetOk: phase === "fix" && level === 0 ? feetOk() : false,
+        trees: trees.length, extras: extras.length, fallers: fallers.length, roadOk: phase === "fix" && level === 1 ? roadStable() : false,
+        water: water, clock: clock, guessHours: gHours, poolAns: POOL_ANS, leaks: leaks.map(function (L) { return L.open; }),
+        holdT: holdT, holdNeed: HOLD_NEED,
+        over: over, won: won, elapsed: elapsed(),
+        answers: { chickens: CHICK_ANS, rabbits: RAB_ANS, trees: TREE_ANS, hours: POOL_ANS }
+      };
+    }
+  };
+
+  // keep fixes from decaying while tests call maintain(true)
+  const _tick = tick;
+  requestAnimationFrame(function loop(now) {
+    if (window.__test && window.__test._maintain && phase === "fix" && !over) {
+      if (level === 0) {
+        const diff = (chickens * 2 + rabbits * 4) - FEET;
+        const need = Math.round(Math.abs(diff) / 2);
+        const kind = diff > 0 ? "r" : "c";
+        const list = animals.filter(function (a) { return a.kind === kind; });
+        for (let i = 0; i < need && i < list.length; i++) { list[i].lift = 1; list[i].liftWait = LIFT_HOLD; }
+      } else if (level === 1) {
+        for (const f of fallers) { f.hold = 1; f.y = 0; f.vy = 0; }
+        for (const e of extras) e.hold = 1;
+      } else {
+        if (gHours < POOL_ANS) for (const L of leaks) L.open = 0;
+        else if (gHours > POOL_ANS) { yank = 1; if (leaks[0]) leaks[0].open = 1; }
+        // exact guess: leave physics alone
+        if (gHours === POOL_ANS && water < 0.97 && clock >= POOL_ANS - 0.2) water = 1;
+      }
+    }
+    _tick(now);
+    requestAnimationFrame(loop);
+  });
+
+  loadLevel(0);
+})();
+</script>
+</body>
+</html>
