@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>吻圆记</title>
+<style>
+  :root {
+    --bg: #100e0c; --panel: #1a1612; --gold: #e4c082; --gold-dim: #b8945a;
+    --text: #d9cbb8; --muted: #8a7d6e; --line: #3a322a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header, footer { flex: 0 0 auto; padding: 10px 16px; }
+  header { border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .title { font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    font-size: 20px; letter-spacing: 0.18em; color: var(--gold); font-weight: 600; }
+  .hud { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text); }
+  .hud b { color: var(--gold); font-weight: 600; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #0b0908; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+  footer { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid #5a4c3a; background: #241e18; color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; min-height: 40px; }
+  button:active { background: #2e261e; }
+  button.primary { border-color: var(--gold-dim); color: var(--gold); }
+  #hint { flex: 1; font-size: 12px; color: var(--muted); min-width: 12em; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(8,6,4,0.55); pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #1c1712; border: 1px solid var(--gold-dim); border-radius: 14px;
+    padding: 28px 32px 22px; text-align: center; min-width: 240px; box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+  .stars { font-size: 28px; color: var(--gold); letter-spacing: 0.12em; margin: 4px 0 8px; }
+  .card h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: var(--gold);
+    font-family: "Songti SC", "Noto Serif SC", Georgia, serif; letter-spacing: 0.12em; }
+  .card p { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">吻圆记</div>
+    <div class="hud">
+      <span>第 <b id="hud-level">1</b> / 3 关 · <b id="hud-name">双缝</b></span>
+      <span>得分 <b id="hud-score">0</b></span>
+      <span>连击 <b id="hud-combo">0</b></span>
+      <span>已吻 <b id="hud-filled">0</b> / <b id="hud-need">4</b></span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <div class="card">
+        <div class="stars" id="win-stars"></div>
+        <h2 id="win-title">缝隙锁死</h2>
+        <p id="win-sub"></p>
+        <button class="primary" id="btn-next" type="button">下一关</button>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <button id="btn-reset" type="button">重置</button>
+    <span id="hint">把圆放进三圆围成的缝里。越靠近相切，吸附越强。</span>
+  </footer>
+</div>
+<script>
+// <engine>
+(function (root) {
+  const EPS = 0.35;
+
+  function cadd(a, b) { return { x: a.x + b.x, y: a.y + b.y }; }
+  function cscale(a, s) { return { x: a.x * s, y: a.y * s }; }
+  function cmul(a, b) { return { x: a.x * b.x - a.y * b.y, y: a.x * b.y + a.y * b.x }; }
+  function csqrt(z) {
+    const r = Math.hypot(z.x, z.y);
+    const ang = Math.atan2(z.y, z.x) / 2;
+    const s = Math.sqrt(r);
+    return { x: s * Math.cos(ang), y: s * Math.sin(ang) };
+  }
+  function rad(c) { return Math.abs(1 / c.k); }
+  function sameCircle(a, b, tol) {
+    const t = tol == null ? 0.8 : tol;
+    return Math.hypot(a.x - b.x, a.y - b.y) < t && Math.abs(a.k - b.k) / (Math.abs(a.k) + Math.abs(b.k) + 1e-9) < 0.08;
+  }
+
+  function tangentKind(a, b) {
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    const ra = rad(a), rb = rad(b);
+    const ext = Math.abs(d - (ra + rb));
+    const intern = Math.abs(d - Math.abs(ra - rb));
+    if (ext <= intern && ext < EPS) return "ext";
+    if (intern < EPS) return "int";
+    return null;
+  }
+
+  function soddy(c1, c2, c3) {
+    const k1 = c1.k, k2 = c2.k, k3 = c3.k;
+    const disc = k1 * k2 + k1 * k3 + k2 * k3;
+    const s = 2 * Math.sqrt(Math.max(0, disc));
+    const ks = [k1 + k2 + k3 + s, k1 + k2 + k3 - s];
+    const z1 = { x: c1.x, y: c1.y }, z2 = { x: c2.x, y: c2.y }, z3 = { x: c3.x, y: c3.y };
+    const p = cadd(cadd(cmul(cscale(z1, k1), cscale(z2, k2)), cmul(cscale(z1, k1), cscale(z3, k3))), cmul(cscale(z2, k2), cscale(z3, k3)));
+    const sq = csqrt(p);
+    const sumz = cadd(cadd(cscale(z1, k1), cscale(z2, k2)), cscale(z3, k3));
+    const out = [];
+    const seen = [];
+    for (let i = 0; i < ks.length; i++) {
+      const k4 = ks[i];
+      if (!isFinite(k4) || Math.abs(k4) < 1e-10) continue;
+      for (const sgn of [1, -1]) {
+        const z4 = cscale(cadd(sumz, cscale(sq, 2 * sgn)), 1 / k4);
+        const c = { x: z4.x, y: z4.y, k: k4 };
+        if (!isFinite(c.x) || !isFinite(c.y)) continue;
+        if (seen.some(function (p) { return sameCircle(p, c, 0.4); })) continue;
+        if (!tangentKind(c, c1) || !tangentKind(c, c2) || !tangentKind(c, c3)) continue;
+        seen.push(c);
+        out.push(c);
+      }
+    }
+    return out;
+  }
+
+  function insideBound(c, bound) {
+    if (!bound) return true;
+    const R = rad(bound), r = rad(c);
+    const d = Math.hypot(c.x - bound.x, c.y - bound.y);
+    return d + r <= R + 0.8;
+  }
+
+  function findGaps(circles) {
+    const bound = circles.find(function (c) { return c.k < 0; }) || null;
+    const gaps = [];
+    for (let i = 0; i < circles.length; i++) {
+      for (let j = i + 1; j < circles.length; j++) {
+        if (!tangentKind(circles[i], circles[j])) continue;
+        for (let k = j + 1; k < circles.length; k++) {
+          if (!tangentKind(circles[i], circles[k]) || !tangentKind(circles[j], circles[k])) continue;
+          const sols = soddy(circles[i], circles[j], circles[k]);
+          for (const sol of sols) {
+            if (rad(sol) < 2.2) continue;
+            if (bound && sol !== bound && !insideBound(sol, bound)) continue;
+            if (circles.some(function (c) { return sameCircle(c, sol, 0.7); })) continue;
+            if (gaps.some(function (g) { return sameCircle(g.sol, sol, 0.7); })) continue;
+            gaps.push({ a: i, b: j, c: k, sol: { x: sol.x, y: sol.y, k: sol.k } });
+          }
+        }
+      }
+    }
+    return gaps;
+  }
+
+  function autoFill(circles, n) {
+    const placed = circles.slice();
+    for (let t = 0; t < n; t++) {
+      const gaps = findGaps(placed);
+      if (!gaps.length) break;
+      gaps.sort(function (p, q) { return rad(q.sol) - rad(p.sol); });
+      const s = gaps[0].sol;
+      placed.push({ x: s.x, y: s.y, k: s.k, seed: true });
+    }
+    return placed;
+  }
+
+  const RB = 150, RI = 75;
+  const SEED = [
+    { x: 0, y: 0, k: -1 / RB, seed: true },
+    { x: -RI, y: 0, k: 1 / RI, seed: true },
+    { x: RI, y: 0, k: 1 / RI, seed: true }
+  ];
+
+  const LEVELS = [
+    { id: 1, name: "双缝", need: 4, extra: 0 },
+    { id: 2, name: "下一层", need: 6, extra: 2 },
+    { id: 3, name: "垫片", need: 8, extra: 6 }
+  ];
+
+  function buildLevel(level) {
+    const circles = autoFill(SEED, level.extra);
+    const gaps = findGaps(circles);
+    return { circles: circles, gaps: gaps };
+  }
+
+  root.KissEngine = {
+    LEVELS: LEVELS, SEED: SEED,
+    rad: rad, soddy: soddy, tangentKind: tangentKind, sameCircle: sameCircle,
+    findGaps: findGaps, autoFill: autoFill, buildLevel: buildLevel, insideBound: insideBound
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);
+// </engine>
+
+(function () {
+  const E = window.KissEngine;
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  let dpr = 1, cam = { x: 0, y: 0, s: 1 };
+  let levelIndex = 0, circles = [], gaps = [];
+  let score = 0, combo = 0, filled = 0, won = false, lastAcc = 0;
+  let pointer = null, flashes = [], pulseT = 0;
+  let winLocked = false;
+
+  function need() { return E.LEVELS[levelIndex].need; }
+
+  function layout() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, r.width * dpr);
+    canvas.height = Math.max(1, r.height * dpr);
+    const pad = 18;
+    const worldR = 158;
+    const s = Math.min((r.width - pad * 2) / (worldR * 2), (r.height - pad * 2) / (worldR * 2));
+    cam = { x: r.width / 2, y: r.height / 2, s: s };
+  }
+  function toScreen(p) { return { x: cam.x + p.x * cam.s, y: cam.y + p.y * cam.s }; }
+  function toWorld(p) { return { x: (p.x - cam.x) / cam.s, y: (p.y - cam.y) / cam.s }; }
+
+  function hud() {
+    document.getElementById("hud-level").textContent = String(levelIndex + 1);
+    document.getElementById("hud-name").textContent = E.LEVELS[levelIndex].name;
+    document.getElementById("hud-score").textContent = String(score);
+    document.getElementById("hud-combo").textContent = String(combo);
+    document.getElementById("hud-filled").textContent = String(filled);
+    document.getElementById("hud-need").textContent = String(need());
+  }
+
+  function loadLevel(i) {
+    levelIndex = i;
+    const st = E.buildLevel(E.LEVELS[i]);
+    circles = st.circles;
+    gaps = st.gaps;
+    score = 0; combo = 0; filled = 0; won = false; lastAcc = 0;
+    pointer = null; flashes = []; pulseT = 0; winLocked = false;
+    document.getElementById("overlay").classList.remove("show");
+    document.getElementById("hint").textContent = i === 0
+      ? "把圆放进三圆围成的缝里。越靠近相切，吸附越强。"
+      : "缝隙会一层层长出来。放得越准，连击越高。";
+    hud();
+    layout();
+    draw();
+  }
+
+  function nearestGap(w) {
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < gaps.length; i++) {
+      const s = gaps[i].sol;
+      const d = Math.hypot(w.x - s.x, w.y - s.y);
+      const grab = Math.max(E.rad(s) * 2.4, 28);
+      if (d < grab && d < bestD) { best = i; bestD = d; }
+    }
+    return best < 0 ? null : { i: best, d: bestD, gap: gaps[best] };
+  }
+
+  function tryPlace(w, force) {
+    if (won) return null;
+    const hit = nearestGap(w);
+    if (!hit) return null;
+    const sol = hit.gap.sol;
+    const r = E.rad(sol);
+    const thresh = Math.max(r * 1.15, 16);
+    if (!force && hit.d > thresh) return null;
+    const acc = force ? 1 : Math.max(0, 1 - hit.d / thresh);
+    lastAcc = acc;
+    if (acc >= 0.55) combo += 1; else combo = 1;
+    const gain = Math.round((60 + 140 * acc) * combo);
+    score += gain;
+    circles.push({ x: sol.x, y: sol.y, k: sol.k, seed: false, acc: acc, flash: 1 });
+    flashes.push({ x: sol.x, y: sol.y, r: r, t: 1, acc: acc });
+    filled += 1;
+    gaps = E.findGaps(circles);
+    hud();
+    if (filled >= need()) win();
+    return { ok: true, acc: acc, gain: gain, combo: combo, filled: filled, won: won };
+  }
+
+  function win() {
+    if (winLocked) return;
+    winLocked = true;
+    won = true;
+    const stars = lastAcc >= 0.85 && combo >= 3 ? 3 : (combo >= 2 ? 2 : 1);
+    document.getElementById("win-stars").textContent = "★".repeat(stars) + "☆".repeat(3 - stars);
+    document.getElementById("win-title").textContent = levelIndex >= 2 ? "垫片成形" : "缝隙锁死";
+    document.getElementById("win-sub").textContent = "得分 " + score + " · 最高连击已计入";
+    document.getElementById("btn-next").textContent = levelIndex >= E.LEVELS.length - 1 ? "再来一次" : "下一关";
+    document.getElementById("overlay").classList.add("show");
+  }
+
+  function ghostFor(w) {
+    const hit = nearestGap(w);
+    if (!hit) return null;
+    const sol = hit.gap.sol;
+    const r = E.rad(sol);
+    const grab = Math.max(r * 2.4, 28);
+    const t = Math.max(0, 1 - hit.d / grab);
+    const pull = t * t;
+    return {
+      x: w.x + (sol.x - w.x) * pull,
+      y: w.y + (sol.y - w.y) * pull,
+      r: r,
+      pull: pull,
+      can: hit.d <= Math.max(r * 1.15, 16),
+      d: hit.d
+    };
+  }
+
+  function fillCircle(c, color, alpha) {
+    const p = toScreen(c);
+    const rr = E.rad(c) * cam.s;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(0.6, rr), 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  function draw() {
+    const w = canvas.width, h = canvas.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const vw = w / dpr, vh = h / dpr;
+    ctx.clearRect(0, 0, vw, vh);
+    ctx.fillStyle = "#0b0908";
+    ctx.fillRect(0, 0, vw, vh);
+
+    const bound = circles.find(function (c) { return c.k < 0; });
+    if (bound) {
+      const p = toScreen(bound), rr = E.rad(bound) * cam.s;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
+      const g = ctx.createRadialGradient(p.x, p.y, rr * 0.2, p.x, p.y, rr);
+      g.addColorStop(0, "#16110d");
+      g.addColorStop(1, "#0e0c0a");
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = "#6a5a42";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    for (const gap of gaps) {
+      const p = toScreen(gap.sol);
+      const rr = E.rad(gap.sol) * cam.s;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(3, rr), 0, Math.PI * 2);
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = "rgba(228,192,130,0.55)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(228,192,130,0.45)";
+      ctx.fill();
+    }
+
+    for (let i = 0; i < circles.length; i++) {
+      const c = circles[i];
+      if (c.k < 0) continue;
+      const p = toScreen(c);
+      const rr = E.rad(c) * cam.s;
+      const glow = c.flash ? c.flash : (c.seed ? 0 : 0.25);
+      if (glow > 0) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rr + 6 + glow * 10, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 210, 120," + (0.08 + glow * 0.2) + ")";
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(0.8, rr), 0, Math.PI * 2);
+      const gg = ctx.createRadialGradient(p.x - rr * 0.3, p.y - rr * 0.3, 0, p.x, p.y, rr);
+      if (c.seed) {
+        gg.addColorStop(0, "#d7b27a");
+        gg.addColorStop(1, "#8a6840");
+      } else {
+        gg.addColorStop(0, "#ffe4a8");
+        gg.addColorStop(1, "#c4923a");
+      }
+      ctx.fillStyle = gg;
+      ctx.fill();
+      ctx.strokeStyle = c.seed ? "rgba(40,28,14,0.7)" : "#fff1c4";
+      ctx.lineWidth = c.seed ? 1.2 : 1.8;
+      ctx.stroke();
+    }
+
+    for (const f of flashes) {
+      const p = toScreen(f);
+      const rr = (f.r * cam.s) * (1 + (1 - f.t) * 1.4);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,236,180," + (f.t * 0.9) + ")";
+      ctx.lineWidth = 3 * f.t + 1;
+      ctx.stroke();
+    }
+
+    if (pointer && pointer.w) {
+      const g = ghostFor(pointer.w);
+      if (g) {
+        const p = toScreen(g);
+        const rr = g.r * cam.s;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
+        ctx.fillStyle = g.can ? "rgba(255,220,140," + (0.28 + g.pull * 0.35) + ")" : "rgba(200,180,140,0.14)";
+        ctx.fill();
+        ctx.strokeStyle = g.can ? "#ffe9b0" : "rgba(228,192,130,0.5)";
+        ctx.lineWidth = g.can ? 2.4 : 1.4;
+        ctx.setLineDash(g.can ? [] : [6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  function tick() {
+    let needDraw = false;
+    for (const c of circles) {
+      if (c.flash) { c.flash = Math.max(0, c.flash - 0.04); needDraw = true; }
+    }
+    for (let i = flashes.length - 1; i >= 0; i--) {
+      flashes[i].t -= 0.04;
+      if (flashes[i].t <= 0) flashes.splice(i, 1);
+      needDraw = true;
+    }
+    if (needDraw || pointer) draw();
+    requestAnimationFrame(tick);
+  }
+
+  function eventPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  canvas.addEventListener("pointerdown", function (ev) {
+    ev.preventDefault();
+    try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+    const p = eventPos(ev);
+    pointer = { id: ev.pointerId, w: toWorld(p) };
+    draw();
+  });
+  canvas.addEventListener("pointermove", function (ev) {
+    if (!pointer || pointer.id !== ev.pointerId) return;
+    pointer.w = toWorld(eventPos(ev));
+    draw();
+  });
+  function endPointer(ev) {
+    if (!pointer || pointer.id !== ev.pointerId) return;
+    const w = toWorld(eventPos(ev));
+    tryPlace(w, false);
+    pointer = null;
+    try { canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
+    draw();
+  }
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  document.getElementById("btn-reset").addEventListener("click", function () { loadLevel(levelIndex); });
+  document.getElementById("btn-next").addEventListener("click", function () {
+    if (levelIndex >= E.LEVELS.length - 1) loadLevel(0);
+    else loadLevel(levelIndex + 1);
+  });
+  window.addEventListener("resize", function () { layout(); draw(); });
+
+  window.__test = {
+    setLevel: function (n) { loadLevel((n | 0) - 1); return this.getState(); },
+    fillNearest: function (x, y) { const r = tryPlace({ x: x, y: y }, false); draw(); return r; },
+    fillExact: function (index) {
+      const g = gaps[index];
+      if (!g) return null;
+      const r = tryPlace({ x: g.sol.x, y: g.sol.y }, true);
+      draw();
+      return r;
+    },
+    fillAll: function () {
+      const guard = 40;
+      for (let i = 0; i < guard && !won; i++) {
+        if (!gaps.length) break;
+        gaps.sort(function (a, b) { return E.rad(b.sol) - E.rad(a.sol); });
+        tryPlace({ x: gaps[0].sol.x, y: gaps[0].sol.y }, true);
+      }
+      draw();
+      return this.getState();
+    },
+    dropAtScreen: function (sx, sy) {
+      const w = toWorld({ x: sx, y: sy });
+      const r = tryPlace(w, false);
+      draw();
+      return r;
+    },
+    getGaps: function () {
+      return gaps.map(function (g) { return { x: g.sol.x, y: g.sol.y, r: E.rad(g.sol), k: g.sol.k }; });
+    },
+    worldToScreen: function (x, y) { return toScreen({ x: x, y: y }); },
+    getState: function () {
+      return {
+        level: levelIndex + 1,
+        name: E.LEVELS[levelIndex].name,
+        score: score, combo: combo, filled: filled, need: need(),
+        won: won, lastAcc: lastAcc,
+        circles: circles.length, gaps: gaps.length
+      };
+    }
+  };
+
+  loadLevel(0);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

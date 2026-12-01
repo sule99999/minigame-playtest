@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>灯下走廊</title>
+<style>
+  :root {
+    --bg: #100e0c;
+    --panel: #1a1612;
+    --gold: #e4c082;
+    --gold-dim: #b8945a;
+    --text: #d9cbb8;
+    --muted: #8a7d6e;
+    --line: #3a322a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header, footer { flex: 0 0 auto; padding: 10px 16px; }
+  header { border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .title { font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    font-size: 20px; letter-spacing: 0.18em; color: var(--gold); font-weight: 600; }
+  .hud { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text); }
+  .hud b { color: var(--gold); font-weight: 600; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #0b0908; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+  footer { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid #5a4c3a; background: #241e18; color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
+  button:active { background: #2e261e; }
+  button:disabled { opacity: 0.35; cursor: default; }
+  button.primary { border-color: var(--gold-dim); color: var(--gold); }
+  #hint { flex: 1; font-size: 12px; color: var(--muted); min-width: 12em; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(8,6,4,0.55); pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #1c1712; border: 1px solid var(--gold-dim); border-radius: 14px;
+    padding: 28px 32px 22px; text-align: center; min-width: 240px; box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+  .stars { font-size: 32px; color: var(--gold); letter-spacing: 0.15em; margin: 4px 0 8px; }
+  .card h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: var(--gold);
+    font-family: "Songti SC", "Noto Serif SC", Georgia, serif; letter-spacing: 0.12em; }
+  .card p { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">灯下走廊</div>
+    <div class="hud">
+      <span>第 <b id="hud-level">1</b> / 5 关 · <b id="hud-name">门厅</b></span>
+      <span>最优 = <b id="hud-k">1</b> 盏</span>
+      <span>已放 <b id="hud-used">0</b> 盏</span>
+      <span>照亮 <b id="hud-cov">0%</b></span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <div class="card">
+        <div class="stars" id="win-stars"></div>
+        <h2 id="win-title">通关</h2>
+        <p id="win-sub"></p>
+        <button class="primary" id="btn-next" type="button">下一关</button>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <button id="btn-del" type="button" disabled>删除灯</button>
+    <button id="btn-reset" type="button">重置</button>
+    <span id="hint">点击展厅放置灯盏。拖动可移动，双击或选中后删除。墙会挡住光线。</span>
+  </footer>
+</div>
+<script>
+// <engine>
+(function (root) {
+  const SAMPLE_STEP = 8;
+  const SAMPLE_CLEAR = 1.5;
+  const NUDGE = 8;
+  const CANDIDATE_GRID = 28;
+
+  const LEVELS = [
+    {
+      id: 1, name: "门厅", k: 1,
+      verts: [[40,40],[260,40],[260,220],[420,220],[420,360],[40,360]]
+    },
+    {
+      id: 2, name: "迴廊", k: 2,
+      verts: [[40,40],[560,40],[560,160],[200,160],[200,240],[560,240],[560,380],[40,380]]
+    },
+    {
+      id: 3, name: "三室", k: 2,
+      verts: [
+        [40,40],[220,40],[220,200],[380,200],[380,40],[560,40],
+        [560,280],[440,280],[440,380],[160,380],[160,280],[40,280]
+      ]
+    },
+    {
+      id: 4, name: "梳齿", k: 3,
+      verts: [
+        [40,380],[560,380],[560,40],[420,40],[420,240],[360,240],
+        [360,40],[240,40],[240,240],[180,240],[180,40],[40,40]
+      ]
+    },
+    {
+      id: 5, name: "密梳", k: 4,
+      verts: [
+        [40,400],[480,400],[480,280],
+        [440,40],[400,280],[360,280],
+        [320,40],[280,280],[240,280],
+        [200,40],[160,280],[120,280],
+        [80,40],[40,280]
+      ]
+    }
+  ];
+
+  function toPts(verts) {
+    return verts.map(function (v) {
+      return Array.isArray(v) ? { x: v[0], y: v[1] } : v;
+    });
+  }
+
+  function bbox(verts) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of verts) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
+  }
+
+  function pointInPoly(p, verts) {
+    let inside = false;
+    for (let i = 0, j = verts.length - 1; i < verts.length; j = i++) {
+      const a = verts[i], b = verts[j];
+      if (((a.y > p.y) !== (b.y > p.y)) &&
+          (p.x < (b.x - a.x) * (p.y - a.y) / ((b.y - a.y) || 1e-16) + a.x)) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function distToSeg(p, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 1e-18) return Math.hypot(p.x - a.x, p.y - a.y);
+    let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+  }
+
+  function distToBoundary(p, verts) {
+    let d = Infinity;
+    for (let i = 0; i < verts.length; i++) {
+      const a = verts[i], b = verts[(i + 1) % verts.length];
+      const di = distToSeg(p, a, b);
+      if (di < d) d = di;
+    }
+    return d;
+  }
+
+  function pointOnBoundary(p, verts, eps) {
+    return distToBoundary(p, verts) <= (eps == null ? 1e-6 : eps);
+  }
+
+  function orient(a, b, c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  }
+
+  function properIntersect(a, b, c, d) {
+    const eps = 1e-9;
+    const o1 = orient(a, b, c), o2 = orient(a, b, d);
+    const o3 = orient(c, d, a), o4 = orient(c, d, b);
+    return ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+           ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps));
+  }
+
+  function canSee(p, q, verts) {
+    const n = verts.length;
+    for (let i = 0; i < n; i++) {
+      if (properIntersect(p, q, verts[i], verts[(i + 1) % n])) return false;
+    }
+    const ts = [0.25, 0.5, 0.75];
+    for (let k = 0; k < ts.length; k++) {
+      const t = ts[k];
+      const m = { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t };
+      if (!pointInPoly(m, verts) && !pointOnBoundary(m, verts, 0.05)) return false;
+    }
+    return true;
+  }
+
+  function raySegT(o, dir, a, b) {
+    const sx = b.x - a.x, sy = b.y - a.y;
+    const det = dir.x * sy - dir.y * sx;
+    if (Math.abs(det) < 1e-12) return null;
+    const rx = a.x - o.x, ry = a.y - o.y;
+    const t = (rx * sy - ry * sx) / det;
+    const u = (rx * dir.y - ry * dir.x) / det;
+    if (t < 1e-8) return null;
+    if (u < -1e-8 || u > 1 + 1e-8) return null;
+    return t;
+  }
+
+  function visPolygon(origin, verts) {
+    const n = verts.length;
+    const EPS_A = 1e-6;
+    const angles = [];
+    for (let i = 0; i < n; i++) {
+      const v = verts[i];
+      const a = Math.atan2(v.y - origin.y, v.x - origin.x);
+      angles.push(a - EPS_A, a, a + EPS_A);
+    }
+    angles.sort(function (x, y) { return x - y; });
+    const hits = [];
+    for (let i = 0; i < angles.length; i++) {
+      const a = angles[i];
+      const dir = { x: Math.cos(a), y: Math.sin(a) };
+      let bestT = Infinity;
+      for (let e = 0; e < n; e++) {
+        const t = raySegT(origin, dir, verts[e], verts[(e + 1) % n]);
+        if (t != null && t < bestT) bestT = t;
+      }
+      if (bestT < Infinity) {
+        hits.push({ x: origin.x + bestT * Math.cos(a), y: origin.y + bestT * Math.sin(a) });
+      }
+    }
+    const out = [];
+    for (let i = 0; i < hits.length; i++) {
+      const p = hits[i];
+      const prev = out.length ? out[out.length - 1] : null;
+      const first = out.length ? out[0] : null;
+      if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) < 0.4) continue;
+      out.push(p);
+    }
+    if (out.length > 2) {
+      const a = out[0], b = out[out.length - 1];
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 0.4) out.pop();
+    }
+    return out;
+  }
+
+  function nudgeVertex(verts, i, dist) {
+    const n = verts.length;
+    const prev = verts[(i - 1 + n) % n], cur = verts[i], next = verts[(i + 1) % n];
+    function norm(v) {
+      const L = Math.hypot(v.x, v.y) || 1;
+      return { x: v.x / L, y: v.y / L };
+    }
+    const e1 = norm({ x: cur.x - prev.x, y: cur.y - prev.y });
+    const e2 = norm({ x: next.x - cur.x, y: next.y - cur.y });
+    const n1 = { x: -e1.y, y: e1.x };
+    const n2 = { x: -e2.y, y: e2.x };
+    let b = { x: n1.x + n2.x, y: n1.y + n2.y };
+    const len = Math.hypot(b.x, b.y);
+    if (len < 1e-9) b = n1;
+    else { b.x /= len; b.y /= len; }
+    let p = { x: cur.x + b.x * dist, y: cur.y + b.y * dist };
+    if (!pointInPoly(p, verts)) p = { x: cur.x - b.x * dist, y: cur.y - b.y * dist };
+    return pointInPoly(p, verts) ? p : null;
+  }
+
+  function makeFloorSamples(verts, step, clear) {
+    step = step == null ? SAMPLE_STEP : step;
+    clear = clear == null ? SAMPLE_CLEAR : clear;
+    const bb = bbox(verts);
+    const pts = [];
+    const seen = new Set();
+    function add(p) {
+      if (!pointInPoly(p, verts)) return;
+      if (distToBoundary(p, verts) < clear) return;
+      const key = Math.round(p.x * 10) + "," + Math.round(p.y * 10);
+      if (seen.has(key)) return;
+      seen.add(key);
+      pts.push(p);
+    }
+    for (let x = bb.minX + step * 0.5; x < bb.maxX; x += step) {
+      for (let y = bb.minY + step * 0.5; y < bb.maxY; y += step) {
+        add({ x: x, y: y });
+      }
+    }
+    const extras = [8, 16, 28, 48];
+    for (let i = 0; i < verts.length; i++) {
+      for (let k = 0; k < extras.length; k++) {
+        const p = nudgeVertex(verts, i, extras[k]);
+        if (p) add(p);
+      }
+    }
+    return pts;
+  }
+
+  function makeCandidates(verts) {
+    const pts = [];
+    const seen = new Set();
+    function add(p) {
+      if (!p || !pointInPoly(p, verts)) return;
+      if (distToBoundary(p, verts) < 1.2) return;
+      const key = Math.round(p.x * 4) + "," + Math.round(p.y * 4);
+      if (seen.has(key)) return;
+      seen.add(key);
+      pts.push(p);
+    }
+    for (let i = 0; i < verts.length; i++) {
+      add(nudgeVertex(verts, i, NUDGE));
+      add(nudgeVertex(verts, i, NUDGE * 2));
+    }
+    const bb = bbox(verts);
+    for (let x = bb.minX + CANDIDATE_GRID * 0.5; x < bb.maxX; x += CANDIDATE_GRID) {
+      for (let y = bb.minY + CANDIDATE_GRID * 0.5; y < bb.maxY; y += CANDIDATE_GRID) {
+        add({ x: x, y: y });
+      }
+    }
+    return pts;
+  }
+
+  function coverageOf(lamps, samples, verts) {
+    if (!lamps.length || !samples.length) return { lit: 0, total: samples.length, ratio: 0 };
+    let lit = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      let ok = false;
+      for (let j = 0; j < lamps.length; j++) {
+        if (canSee(lamps[j], s, verts)) { ok = true; break; }
+      }
+      if (ok) lit++;
+    }
+    return { lit: lit, total: samples.length, ratio: lit / samples.length };
+  }
+
+  function litWallSegments(lamps, verts, step) {
+    const segs = [];
+    if (!lamps.length) return segs;
+    const n = verts.length;
+    for (let i = 0; i < n; i++) {
+      const a = verts[i], b = verts[(i + 1) % n];
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      let nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
+      const mid = { x: (a.x + b.x) / 2 + nx * 2.2, y: (a.y + b.y) / 2 + ny * 2.2 };
+      if (!pointInPoly(mid, verts)) { nx = -nx; ny = -ny; }
+      const nSteps = Math.max(2, Math.ceil(len / (step || 6)));
+      let runStart = null, lastP = null;
+      for (let s = 0; s <= nSteps; s++) {
+        const t = s / nSteps;
+        const px = a.x + (b.x - a.x) * t, py = a.y + (b.y - a.y) * t;
+        const q = { x: px + nx * 2.2, y: py + ny * 2.2 };
+        let lit = false;
+        if (pointInPoly(q, verts)) {
+          for (let j = 0; j < lamps.length; j++) {
+            if (canSee(lamps[j], q, verts)) { lit = true; break; }
+          }
+        }
+        if (lit) {
+          if (!runStart) runStart = { x: px, y: py };
+          lastP = { x: px, y: py };
+        } else if (runStart) {
+          segs.push([runStart, lastP]);
+          runStart = null;
+        }
+      }
+      if (runStart) segs.push([runStart, lastP]);
+    }
+    return segs;
+  }
+
+  root.LampEngine = {
+    LEVELS, SAMPLE_STEP, SAMPLE_CLEAR, NUDGE, CANDIDATE_GRID,
+    toPts, bbox, pointInPoly, distToBoundary, canSee, visPolygon,
+    nudgeVertex, makeFloorSamples, makeCandidates, coverageOf, litWallSegments
+  };
+})(typeof window !== "undefined" ? window : globalThis);
+// </engine>
+
+(function () {
+  const E = window.LampEngine;
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const overlay = document.getElementById("overlay");
+  const hud = {
+    level: document.getElementById("hud-level"),
+    name: document.getElementById("hud-name"),
+    k: document.getElementById("hud-k"),
+    used: document.getElementById("hud-used"),
+    cov: document.getElementById("hud-cov")
+  };
+
+  let levelIndex = 0;
+  let verts = [];
+  let samples = [];
+  let lamps = [];
+  let selected = -1;
+  let cam = { scale: 1, ox: 0, oy: 0 };
+  let coverage = { lit: 0, total: 1, ratio: 0 };
+  let won = false;
+  let stars = 0;
+  let uid = 1;
+
+  let dragging = null;
+  let dragMoved = false;
+  let lastTap = { t: 0, id: -1 };
+
+  function loadLevel(i, keepNothing) {
+    levelIndex = Math.max(0, Math.min(E.LEVELS.length - 1, i));
+    const L = E.LEVELS[levelIndex];
+    verts = E.toPts(L.verts);
+    samples = E.makeFloorSamples(verts);
+    lamps = [];
+    selected = -1;
+    won = false;
+    stars = 0;
+    overlay.classList.remove("show");
+    coverage = { lit: 0, total: samples.length, ratio: 0 };
+    layout();
+    recompute();
+    draw();
+  }
+
+  function layout() {
+    const stage = document.getElementById("stage");
+    const rect = stage.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    canvas.style.width = rect.width + "px";
+    canvas.style.height = rect.height + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const bb = E.bbox(verts);
+    const pad = 28;
+    const availW = Math.max(10, rect.width - pad * 2);
+    const availH = Math.max(10, rect.height - pad * 2);
+    const scale = Math.min(availW / bb.w, availH / bb.h);
+    cam.scale = scale;
+    cam.ox = pad + (availW - bb.w * scale) / 2 - bb.minX * scale;
+    cam.oy = pad + (availH - bb.h * scale) / 2 - bb.minY * scale;
+    cam.cssW = rect.width;
+    cam.cssH = rect.height;
+  }
+
+  function toScreen(p) { return { x: p.x * cam.scale + cam.ox, y: p.y * cam.scale + cam.oy }; }
+  function toWorld(p) { return { x: (p.x - cam.ox) / cam.scale, y: (p.y - cam.oy) / cam.scale }; }
+
+  function recompute() {
+    const pts = lamps.map(function (l) { return { x: l.x, y: l.y }; });
+    coverage = E.coverageOf(pts, samples, verts);
+    const L = E.LEVELS[levelIndex];
+    const allLit = coverage.total > 0 && coverage.lit === coverage.total;
+    if (allLit && lamps.length) {
+      won = true;
+      if (lamps.length <= L.k) stars = 3;
+      else if (lamps.length === L.k + 1) stars = 1;
+      else stars = 0;
+    } else {
+      won = false;
+      stars = 0;
+    }
+    hud.level.textContent = String(levelIndex + 1);
+    hud.name.textContent = L.name;
+    hud.k.textContent = String(L.k);
+    hud.used.textContent = String(lamps.length);
+    const pct = coverage.ratio * 100;
+    hud.cov.textContent = (won ? 100 : Math.min(99.9, Math.round(pct * 10) / 10)) + "%";
+    document.getElementById("btn-del").disabled = selected < 0;
+    if (won) {
+      const title = stars === 3 ? "完美" : "通关";
+      document.getElementById("win-title").textContent =
+        (levelIndex === E.LEVELS.length - 1) ? (stars === 3 ? "全部点亮" : "通关") : title;
+      document.getElementById("win-stars").textContent =
+        stars === 3 ? "★★★" : (stars === 1 ? "★" : "");
+      document.getElementById("win-sub").textContent =
+        "用了 " + lamps.length + " 盏，最优是 " + L.k + " 盏";
+      const nextBtn = document.getElementById("btn-next");
+      nextBtn.textContent = levelIndex === E.LEVELS.length - 1 ? "再玩一次" : "下一关";
+      overlay.classList.add("show");
+    } else {
+      overlay.classList.remove("show");
+    }
+  }
+
+  function pathPoly(pts) {
+    if (!pts.length) return;
+    const a = toScreen(pts[0]);
+    ctx.moveTo(a.x, a.y);
+    for (let i = 1; i < pts.length; i++) {
+      const p = toScreen(pts[i]);
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.closePath();
+  }
+
+  function draw() {
+    const w = cam.cssW, h = cam.cssH;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#0b0908";
+    ctx.fillRect(0, 0, w, h);
+
+    // floor
+    ctx.beginPath();
+    pathPoly(verts);
+    ctx.fillStyle = "#1a1510";
+    ctx.fill();
+
+    // faint floor grain
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = "rgba(255,220,160,0.04)";
+    ctx.lineWidth = 1;
+    const bb = E.bbox(verts);
+    const step = 16 * cam.scale;
+    const p0 = toScreen({ x: bb.minX, y: bb.minY });
+    const p1 = toScreen({ x: bb.maxX, y: bb.maxY });
+    for (let x = p0.x; x < p1.x; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, p0.y); ctx.lineTo(x, p1.y); ctx.stroke();
+    }
+    for (let y = p0.y; y < p1.y; y += step) {
+      ctx.beginPath(); ctx.moveTo(p0.x, y); ctx.lineTo(p1.x, y); ctx.stroke();
+    }
+    ctx.restore();
+
+    // visibility glows
+    ctx.save();
+    ctx.beginPath();
+    pathPoly(verts);
+    ctx.clip();
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < lamps.length; i++) {
+      const lamp = lamps[i];
+      const vis = E.visPolygon(lamp, verts);
+      if (vis.length < 3) continue;
+      const s = toScreen(lamp);
+      let r = 40;
+      for (let j = 0; j < vis.length; j++) {
+        const q = toScreen(vis[j]);
+        const d = Math.hypot(q.x - s.x, q.y - s.y);
+        if (d > r) r = d;
+      }
+      const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, r * 1.05);
+      g.addColorStop(0, "rgba(255, 224, 150, 0.62)");
+      g.addColorStop(0.28, "rgba(255, 186, 90, 0.32)");
+      g.addColorStop(0.7, "rgba(255, 150, 50, 0.10)");
+      g.addColorStop(1, "rgba(255, 120, 30, 0)");
+      ctx.beginPath();
+      pathPoly(vis);
+      ctx.fillStyle = g;
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // unlit walls
+    ctx.beginPath();
+    pathPoly(verts);
+    ctx.strokeStyle = "#4a3f35";
+    ctx.lineWidth = 3.2;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+
+    // lit wall segments
+    const segs = E.litWallSegments(lamps, verts, 5);
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(255, 220, 150, 0.35)";
+    ctx.lineWidth = 7;
+    ctx.shadowColor = "rgba(255, 200, 110, 0.7)";
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    for (let i = 0; i < segs.length; i++) {
+      const a = toScreen(segs[i][0]), b = toScreen(segs[i][1]);
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#f3d6a0";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < segs.length; i++) {
+      const a = toScreen(segs[i][0]), b = toScreen(segs[i][1]);
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // lamps
+    for (let i = 0; i < lamps.length; i++) {
+      const s = toScreen(lamps[i]);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 16, 0, Math.PI * 2);
+      const gg = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, 16);
+      gg.addColorStop(0, "rgba(255, 240, 190, 0.85)");
+      gg.addColorStop(1, "rgba(255, 180, 60, 0)");
+      ctx.fillStyle = gg;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffe08a";
+      ctx.shadowColor = "#ffcc66";
+      ctx.shadowBlur = 12;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = i === selected ? "#fff6d8" : "rgba(80, 50, 20, 0.7)";
+      ctx.lineWidth = i === selected ? 2.4 : 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function hitLamp(sx, sy) {
+    const r = 22;
+    let best = -1, bestD = r;
+    for (let i = lamps.length - 1; i >= 0; i--) {
+      const s = toScreen(lamps[i]);
+      const d = Math.hypot(s.x - sx, s.y - sy);
+      if (d <= bestD) { best = i; bestD = d; }
+    }
+    return best;
+  }
+
+  function eventPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  function placeLamp(world) {
+    if (!E.pointInPoly(world, verts)) return false;
+    if (E.distToBoundary(world, verts) < 1.0) return false;
+    lamps.push({ x: world.x, y: world.y, id: uid++ });
+    selected = lamps.length - 1;
+    recompute();
+    draw();
+    return true;
+  }
+
+  function deleteSelected() {
+    if (selected < 0) return;
+    lamps.splice(selected, 1);
+    selected = -1;
+    recompute();
+    draw();
+  }
+
+  canvas.addEventListener("pointerdown", function (ev) {
+    ev.preventDefault();
+    canvas.setPointerCapture(ev.pointerId);
+    const p = eventPos(ev);
+    const hi = hitLamp(p.x, p.y);
+    const now = ev.timeStamp;
+    if (hi >= 0 && lastTap.id === lamps[hi].id && now - lastTap.t < 350) {
+      selected = hi;
+      deleteSelected();
+      dragging = null;
+      lastTap = { t: 0, id: -1 };
+      return;
+    }
+    if (hi >= 0) {
+      selected = hi;
+      dragging = { id: ev.pointerId, lamp: hi, x: p.x, y: p.y };
+      dragMoved = false;
+      lastTap = { t: now, id: lamps[hi].id };
+      recompute();
+      draw();
+      return;
+    }
+    dragging = { id: ev.pointerId, lamp: -1, x: p.x, y: p.y };
+    dragMoved = false;
+    lastTap = { t: 0, id: -1 };
+  });
+
+  canvas.addEventListener("pointermove", function (ev) {
+    if (!dragging || dragging.id !== ev.pointerId) return;
+    const p = eventPos(ev);
+    if (Math.hypot(p.x - dragging.x, p.y - dragging.y) > 4) dragMoved = true;
+    if (dragging.lamp >= 0) {
+      const w = toWorld(p);
+      if (E.pointInPoly(w, verts) && E.distToBoundary(w, verts) >= 1.0) {
+        lamps[dragging.lamp].x = w.x;
+        lamps[dragging.lamp].y = w.y;
+        recompute();
+        draw();
+      }
+    }
+  });
+
+  function endPointer(ev) {
+    if (!dragging || dragging.id !== ev.pointerId) return;
+    const p = eventPos(ev);
+    const wasPlace = dragging.lamp < 0 && !dragMoved;
+    dragging = null;
+    if (wasPlace) {
+      const w = toWorld(p);
+      placeLamp(w);
+    }
+    try { canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
+  }
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  document.getElementById("btn-del").addEventListener("click", deleteSelected);
+  document.getElementById("btn-reset").addEventListener("click", function () { loadLevel(levelIndex); });
+  document.getElementById("btn-next").addEventListener("click", function () {
+    if (levelIndex >= E.LEVELS.length - 1) loadLevel(0);
+    else loadLevel(levelIndex + 1);
+  });
+
+  window.addEventListener("resize", function () { layout(); draw(); });
+  window.addEventListener("keydown", function (e) {
+    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSelected(); }
+    if (e.key === "r" || e.key === "R") loadLevel(levelIndex);
+  });
+
+  window.__test = {
+    setLevel: function (n) { loadLevel((n | 0) - 1); return this.getState(); },
+    placeLamps: function (arr) {
+      lamps = (arr || []).map(function (p) { return { x: p.x, y: p.y, id: uid++ }; });
+      selected = lamps.length ? 0 : -1;
+      recompute();
+      draw();
+      return this.getState();
+    },
+    reset: function () { loadLevel(levelIndex); return this.getState(); },
+    getState: function () {
+      return {
+        level: levelIndex + 1,
+        name: E.LEVELS[levelIndex].name,
+        k: E.LEVELS[levelIndex].k,
+        lamps: lamps.map(function (l) { return { x: l.x, y: l.y }; }),
+        coverage: coverage.ratio,
+        lit: coverage.lit,
+        total: coverage.total,
+        won: won,
+        stars: stars
+      };
+    },
+    getLevels: function () { return E.LEVELS; }
+  };
+
+  loadLevel(0);
+})();
+</script>
+</body>
+</html>

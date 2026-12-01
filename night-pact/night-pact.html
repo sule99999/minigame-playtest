@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>夜色公约</title>
+<style>
+  :root {
+    --bg: #0c1018; --gold: #c8d6f0; --gold-dim: #7a8cb0;
+    --text: #d4dbe8; --muted: #7b8598; --line: #2a3140;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header, footer { flex: 0 0 auto; padding: 10px 16px; }
+  header { border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .title { font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    font-size: 20px; letter-spacing: 0.18em; color: #d8e4ff; font-weight: 600; }
+  .hud { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text); }
+  .hud b { color: #9ec0ff; font-weight: 600; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #070a10; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+  footer { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid #3a465c; background: #161b26; color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; min-height: 40px; }
+  button:active { background: #1e2533; }
+  button.primary { border-color: #7a8cb0; color: #d8e4ff; }
+  button.on { background: #243044; border-color: #9ec0ff; color: #e8f0ff; }
+  button:disabled { opacity: 0.35; cursor: default; }
+  #hint { flex: 1; font-size: 12px; color: var(--muted); min-width: 10em; }
+  .nights { display: flex; gap: 6px; align-items: center; }
+  .nights span { font-size: 12px; color: var(--muted); }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(4,8,16,0.62); pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #141a24; border: 1px solid #7a8cb0; border-radius: 14px;
+    padding: 28px 24px 22px; text-align: center; min-width: 240px; max-width: 320px;
+    box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+  .card h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: #d8e4ff;
+    font-family: "Songti SC", "Noto Serif SC", Georgia, serif; letter-spacing: 0.12em; }
+  .card p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">夜色公约</div>
+    <div class="hud">
+      <span>第 <b id="hud-level">1</b> / 3 关 · <b id="hud-name">独蓝</b></span>
+      <span>已过 <b id="hud-night">0</b> 夜</span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <div class="card">
+        <h2 id="win-title">预言应验</h2>
+        <p id="win-sub"></p>
+        <button class="primary" id="btn-next" type="button">下一关</button>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <button id="btn-night" type="button">过一夜</button>
+    <button id="btn-reset" type="button">重置</button>
+    <div class="nights">
+      <span>第</span>
+      <button type="button" data-n="1" id="n1">1</button>
+      <button type="button" data-n="2" id="n2">2</button>
+      <button type="button" data-n="3" id="n3">3</button>
+      <span>夜</span>
+    </div>
+    <button class="primary" id="btn-predict" type="button">确认预言</button>
+    <span id="hint">点选会离开的人，再选定夜数。</span>
+  </footer>
+</div>
+<script>
+// <engine>
+(function (root) {
+  function subsets(ids) {
+    const out = [];
+    const n = ids.length;
+    for (let m = 1; m < (1 << n); m++) {
+      const blues = [];
+      for (let i = 0; i < n; i++) if (m & (1 << i)) blues.push(ids[i]);
+      out.push({ blues: blues, k: blues.length });
+    }
+    out.sort(function (a, b) { return a.k - b.k || a.blues.join().localeCompare(b.blues.join()); });
+    return out;
+  }
+
+  const LEVELS = [
+    {
+      id: 1, name: "独蓝", k: 1,
+      guru: "旅人说：我看见，有人长着蓝眼睛。",
+      people: [
+        { id: "jia", name: "甲", blue: true },
+        { id: "yi", name: "乙", blue: false }
+      ]
+    },
+    {
+      id: 2, name: "双眼", k: 2,
+      guru: "旅人说：我看见，有人长着蓝眼睛。",
+      people: [
+        { id: "jia", name: "甲", blue: true },
+        { id: "yi", name: "乙", blue: true }
+      ]
+    },
+    {
+      id: 3, name: "旁观者", k: 2,
+      guru: "旅人说：我看见，有人长着蓝眼睛。",
+      people: [
+        { id: "jia", name: "甲", blue: true },
+        { id: "yi", name: "乙", blue: true },
+        { id: "bing", name: "丙", blue: false }
+      ]
+    }
+  ];
+
+  function buildWorlds(level) {
+    const ids = level.people.map(function (p) { return p.id; });
+    return subsets(ids).map(function (w, i) {
+      return { id: i, blues: w.blues.slice(), k: w.k, lit: true };
+    });
+  }
+
+  function leavers(level) {
+    return level.people.filter(function (p) { return p.blue; }).map(function (p) { return p.id; });
+  }
+
+  function afterAnnouncement(worlds) {
+    return worlds.map(function (w) {
+      return { id: w.id, blues: w.blues.slice(), k: w.k, lit: w.k > 0 };
+    });
+  }
+
+  function afterNight(worlds, night) {
+    return worlds.map(function (w) {
+      const lit = w.k > 0 && w.k > night;
+      return { id: w.id, blues: w.blues.slice(), k: w.k, lit: lit };
+    });
+  }
+
+  function worldLabel(world, people) {
+    const map = {};
+    for (const p of people) map[p.id] = p.name;
+    return world.blues.map(function (id) { return map[id]; }).join("") + "蓝";
+  }
+
+  root.NightEngine = {
+    LEVELS: LEVELS,
+    buildWorlds: buildWorlds,
+    leavers: leavers,
+    afterAnnouncement: afterAnnouncement,
+    afterNight: afterNight,
+    worldLabel: worldLabel
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);
+// </engine>
+
+(function () {
+  const E = window.NightEngine;
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  let dpr = 1, vw = 0, vh = 0;
+  let levelIndex = 0, people = [], worlds = [];
+  let night = 0, predNight = 0, predWho = [];
+  let won = false, announced = false, leaving = false, lastLine = "";
+  let layoutP = [], layoutW = [], pulse = 0;
+  let intro = true;
+
+  function loadLevel(i) {
+    levelIndex = i;
+    const lv = E.LEVELS[i];
+    people = lv.people.map(function (p) { return Object.assign({}, p); });
+    worlds = E.buildWorlds(lv);
+    night = 0; predNight = 0; predWho = []; won = false; announced = false; leaving = false;
+    lastLine = lv.guru; intro = true; pulse = 0;
+    document.getElementById("overlay").classList.remove("show");
+    document.getElementById("hud-level").textContent = String(i + 1);
+    document.getElementById("hud-name").textContent = lv.name;
+    document.getElementById("hud-night").textContent = "0";
+    document.getElementById("hint").textContent = "先听旅人说完。点画面或「过一夜」开始。";
+    updateNightBtns();
+    layout();
+    draw();
+  }
+
+  function updateNightBtns() {
+    [1, 2, 3].forEach(function (n) {
+      document.getElementById("n" + n).classList.toggle("on", predNight === n);
+    });
+  }
+
+  function startPlay() {
+    if (!intro) return;
+    intro = false;
+    announced = true;
+    worlds = E.afterAnnouncement(worlds);
+    lastLine = "可能世界里，「谁都没有蓝眼睛」的气泡熄灭了。";
+    document.getElementById("hint").textContent = "点选会离开的人，选定第几夜，再确认预言。也可先「过一夜」。";
+    layout();
+    draw();
+  }
+
+  function advanceNight() {
+    if (won) return { ok: false };
+    if (intro) { startPlay(); return { ok: true, night: 0, line: lastLine }; }
+    const lv = E.LEVELS[levelIndex];
+    if (night + 1 >= lv.k) {
+      lastLine = "再过一夜，就会有人离开。先说出你的预言。";
+      document.getElementById("hint").textContent = lastLine;
+      pulse = 1;
+      draw();
+      return { ok: false, needPredict: true, night: night };
+    }
+    night += 1;
+    worlds = E.afterNight(worlds, night);
+    lastLine = "第" + night + "夜，他们都说：「不知道。」「只有 " + night + " 人是蓝眼睛」的世界熄灭了。";
+    document.getElementById("hud-night").textContent = String(night);
+    document.getElementById("hint").textContent = lastLine;
+    layout();
+    draw();
+    return { ok: true, night: night, line: lastLine };
+  }
+
+  function toggleWho(id) {
+    if (won || intro) return;
+    const i = predWho.indexOf(id);
+    if (i >= 0) predWho.splice(i, 1);
+    else predWho.push(id);
+    draw();
+  }
+
+  function predict(nightN, who) {
+    if (who) predWho = who.slice();
+    if (nightN) predNight = nightN | 0;
+    updateNightBtns();
+    if (intro) startPlay();
+    if (!predNight || !predWho.length) {
+      lastLine = "请选定第几夜，并点选会离开的人。";
+      document.getElementById("hint").textContent = lastLine;
+      draw();
+      return { ok: false, why: "incomplete" };
+    }
+    const lv = E.LEVELS[levelIndex];
+    const truth = E.leavers(lv).slice().sort();
+    const guess = predWho.slice().sort();
+    const rightNight = predNight === lv.k;
+    const rightWho = truth.join() === guess.join();
+    const ok = rightNight && rightWho;
+    if (ok) {
+      night = lv.k;
+      worlds = E.afterNight(worlds, lv.k - 1);
+      leaving = true;
+      document.getElementById("hud-night").textContent = String(night);
+      won = true;
+      const names = people.filter(function (p) { return truth.indexOf(p.id) >= 0; }).map(function (p) { return p.name; }).join("、");
+      lastLine = "第" + lv.k + "夜，" + names + "离开了。";
+      document.getElementById("win-title").textContent = "预言应验";
+      document.getElementById("win-sub").textContent = lastLine + "他们看见的世界，已经只剩这一种。";
+      document.getElementById("btn-next").textContent = levelIndex >= 2 ? "再来一次" : "下一关";
+      document.getElementById("overlay").classList.add("show");
+    } else {
+      lastLine = "预言还不对。再看看还亮着的世界，改一夜或改人选。";
+      document.getElementById("hint").textContent = lastLine;
+      pulse = 1;
+    }
+    draw();
+    return { ok: ok, predNight: predNight, predWho: guess, truthNight: lv.k, truthWho: truth, won: won };
+  }
+
+  function layout() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, r.width * dpr);
+    canvas.height = Math.max(1, r.height * dpr);
+    vw = r.width; vh = r.height;
+    const n = people.length;
+    const cy = Math.min(210, vh * 0.36);
+    const spacing = Math.min(120, (vw - 40) / n);
+    const x0 = vw / 2 - ((n - 1) * spacing) / 2;
+    layoutP = people.map(function (p, i) {
+      return { id: p.id, x: x0 + i * spacing, y: cy, r: 34 };
+    });
+    const bw = Math.min(88, Math.floor((vw - 24) / Math.min(worlds.length, 4)) - 6);
+    const bh = 46;
+    const cols = Math.min(worlds.length, Math.max(2, Math.floor((vw - 20) / (bw + 8))));
+    const rows = Math.ceil(worlds.length / cols);
+    const totalW = cols * (bw + 8) - 8;
+    const xw = (vw - totalW) / 2;
+    const yw = Math.min(vh - rows * (bh + 8) - 16, cy + 90);
+    layoutW = worlds.map(function (w, i) {
+      const c = i % cols, row = Math.floor(i / cols);
+      return { id: w.id, x: xw + c * (bw + 8), y: yw + row * (bh + 8), w: bw, h: bh };
+    });
+  }
+
+  function hitPerson(x, y) {
+    for (const p of layoutP) {
+      if (Math.hypot(x - p.x, y - p.y) <= p.r + 16) return p.id;
+    }
+    return null;
+  }
+
+  function drawPerson(p, lp) {
+    const selected = predWho.indexOf(p.id) >= 0;
+    const going = leaving && p.blue && night >= E.LEVELS[levelIndex].k;
+    ctx.save();
+    ctx.translate(lp.x, lp.y);
+    if (going) ctx.globalAlpha = 0.35;
+    if (selected) {
+      ctx.beginPath();
+      ctx.arc(0, 8, 42, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(158,192,255,0.8)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.fillStyle = "#1a2030";
+    ctx.beginPath();
+    ctx.ellipse(0, 28, 20, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 0, 16, 0, Math.PI * 2);
+    ctx.fillStyle = "#2a3348";
+    ctx.fill();
+    ctx.strokeStyle = "#5a6a88";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    const eyeY = -1;
+    for (const s of [-6, 6]) {
+      ctx.beginPath();
+      ctx.ellipse(s, eyeY, 3.6, 4.2, 0, 0, Math.PI * 2);
+      if (p.blue) {
+        const g = ctx.createRadialGradient(s, eyeY, 0, s, eyeY, 5);
+        g.addColorStop(0, "#e8f4ff");
+        g.addColorStop(0.45, "#5aa0ff");
+        g.addColorStop(1, "#1a3a80");
+        ctx.fillStyle = g;
+        ctx.shadowColor = "#6ab0ff";
+        ctx.shadowBlur = 8;
+      } else {
+        ctx.fillStyle = "#8a6238";
+        ctx.shadowBlur = 0;
+      }
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    ctx.fillStyle = selected ? "#e8f0ff" : "#b8c4d8";
+    ctx.font = "13px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(p.name, 0, 44);
+    if (selected) {
+      ctx.fillStyle = "#9ec0ff";
+      ctx.font = "10px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.fillText("会离开", 0, 60);
+    }
+    ctx.restore();
+  }
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
+    const g = ctx.createLinearGradient(0, 0, 0, vh);
+    g.addColorStop(0, "#0a1020");
+    g.addColorStop(1, "#070a10");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, vw, vh);
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    for (let i = 0; i < 24; i++) {
+      const sx = (i * 73 + 17) % vw, sy = (i * 47 + 11) % Math.max(80, vh * 0.28);
+      ctx.globalAlpha = 0.25 + (i % 5) * 0.08;
+      ctx.beginPath(); ctx.arc(sx, sy, i % 3 === 0 ? 1.4 : 0.8, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    const boxW = Math.min(vw - 24, 360);
+    round((vw - boxW) / 2, 8, boxW, 52, 10);
+    ctx.fillStyle = "rgba(16,22,36,0.9)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(122,140,176,0.45)";
+    ctx.stroke();
+    ctx.fillStyle = "#d4dbe8";
+    ctx.font = "13px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    wrapText(lastLine || E.LEVELS[levelIndex].guru, vw / 2, 34, boxW - 20, 16);
+
+    for (let i = 0; i < people.length; i++) drawPerson(people[i], layoutP[i]);
+
+    ctx.fillStyle = "#7b8598";
+    ctx.font = "11px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    if (layoutW.length) ctx.fillText("可能世界", layoutW[0].x, layoutW[0].y - 6);
+
+    const lv = E.LEVELS[levelIndex];
+    const map = {};
+    for (const p of people) map[p.id] = p.name;
+    for (let i = 0; i < worlds.length; i++) {
+      const w = worlds[i], L = layoutW[i];
+      round(L.x, L.y, L.w, L.h, 10);
+      if (w.lit) {
+        ctx.fillStyle = "#1a2438";
+        ctx.fill();
+        ctx.strokeStyle = "#7aa0d8";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = "#d8e4ff";
+      } else {
+        ctx.fillStyle = "#10141c";
+        ctx.fill();
+        ctx.strokeStyle = "#2a3140";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = "#4a5260";
+      }
+      ctx.font = "12px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const label = E.worldLabel(w, people);
+      ctx.fillText(label, L.x + L.w / 2, L.y + L.h / 2 - (w.lit ? 0 : 0));
+      if (!w.lit) {
+        ctx.beginPath();
+        ctx.moveTo(L.x + 8, L.y + 8);
+        ctx.lineTo(L.x + L.w - 8, L.y + L.h - 8);
+        ctx.strokeStyle = "rgba(80,88,100,0.7)";
+        ctx.stroke();
+      }
+    }
+
+    if (intro) {
+      ctx.fillStyle = "rgba(4,8,16,0.35)";
+      ctx.fillRect(0, 70, vw, vh);
+    }
+  }
+
+  function wrapText(text, x, y, maxW, lh) {
+    const chars = text.split("");
+    let line = "", lines = [];
+    ctx.font = "13px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    for (const ch of chars) {
+      const t = line + ch;
+      if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = ch; }
+      else line = t;
+    }
+    if (line) lines.push(line);
+    const y0 = y - ((lines.length - 1) * lh) / 2;
+    for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], x, y0 + i * lh);
+  }
+
+  function round(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function eventPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+  canvas.addEventListener("pointerdown", function (ev) {
+    ev.preventDefault();
+    const p = eventPos(ev);
+    if (intro) { startPlay(); return; }
+    const id = hitPerson(p.x, p.y);
+    if (id) toggleWho(id);
+  });
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  document.getElementById("btn-night").addEventListener("click", advanceNight);
+  document.getElementById("btn-reset").addEventListener("click", function () { loadLevel(levelIndex); });
+  document.getElementById("btn-predict").addEventListener("click", function () { predict(predNight, predWho); });
+  [1, 2, 3].forEach(function (n) {
+    document.getElementById("n" + n).addEventListener("click", function () {
+      predNight = n; updateNightBtns();
+    });
+  });
+  document.getElementById("btn-next").addEventListener("click", function () {
+    if (levelIndex >= E.LEVELS.length - 1) loadLevel(0);
+    else loadLevel(levelIndex + 1);
+  });
+  window.addEventListener("resize", function () { layout(); draw(); });
+
+  window.__test = {
+    setLevel: function (n) { loadLevel((n | 0) - 1); return this.getState(); },
+    start: function () { startPlay(); return this.getState(); },
+    advanceNight: advanceNight,
+    toggleWho: function (id) { toggleWho(id); return this.getState(); },
+    setNight: function (n) { predNight = n | 0; updateNightBtns(); return this.getState(); },
+    predict: predict,
+    personScreen: function (id) {
+      const p = layoutP.find(function (x) { return x.id === id; });
+      return p ? { x: p.x, y: p.y } : null;
+    },
+    getState: function () {
+      const lv = E.LEVELS[levelIndex];
+      return {
+        level: levelIndex + 1, name: lv.name, k: lv.k,
+        night: night, intro: intro, announced: announced,
+        predNight: predNight, predWho: predWho.slice(),
+        worlds: worlds.map(function (w) { return { blues: w.blues.slice(), k: w.k, lit: w.lit }; }),
+        won: won, lastLine: lastLine
+      };
+    }
+  };
+
+  loadLevel(0);
+})();
+</script>
+</body>
+</html>

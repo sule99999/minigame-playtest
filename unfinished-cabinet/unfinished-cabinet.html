@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>未完成的柜</title>
+<style>
+  :root {
+    --bg: #100e0c; --gold: #e4c082; --gold-dim: #b8945a;
+    --text: #d9cbb8; --muted: #8a7d6e; --line: #3a322a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  header, footer { flex: 0 0 auto; padding: 10px 16px; }
+  header { border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .title { font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    font-size: 20px; letter-spacing: 0.18em; color: var(--gold); font-weight: 600; }
+  .hud { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text); }
+  .hud b { color: var(--gold); font-weight: 600; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #0b0908; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+  footer { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid #5a4c3a; background: #241e18; color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; min-height: 40px; }
+  button:active { background: #2e261e; }
+  button.primary { border-color: var(--gold-dim); color: var(--gold); }
+  button.warn { border-color: #8a4a4a; color: #e8b0a0; }
+  #hint { flex: 1; font-size: 12px; color: var(--muted); min-width: 10em; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(8,6,4,0.55); pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #overlay.show { pointer-events: auto; opacity: 1; }
+  .card { background: #1c1712; border: 1px solid var(--gold-dim); border-radius: 14px;
+    padding: 28px 24px 22px; text-align: center; min-width: 240px; max-width: 320px;
+    box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+  .card h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: var(--gold);
+    font-family: "Songti SC", "Noto Serif SC", Georgia, serif; letter-spacing: 0.12em; }
+  .card p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">未完成的柜</div>
+    <div class="hud">
+      <span>第 <b id="hud-level">1</b> / 3 关 · <b id="hud-name">两件</b></span>
+      <span>规则：任意两格恰好共享一样东西</span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <div class="card">
+        <h2 id="win-title">柜子补全</h2>
+        <p id="win-sub"></p>
+        <button class="primary" id="btn-next" type="button">下一关</button>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <button id="btn-reset" type="button">重置</button>
+    <button class="warn" id="btn-imp" type="button">不可能</button>
+    <span id="hint">把下面的物件拖进空格。已放好的不能再挪。</span>
+  </footer>
+</div>
+<script>
+// <engine>
+(function (root) {
+  const ITEMS = [
+    { id: 0, name: "月" },
+    { id: 1, name: "羽" },
+    { id: 2, name: "铃" },
+    { id: 3, name: "钥" },
+    { id: 4, name: "镜" },
+    { id: 5, name: "烛" },
+    { id: 6, name: "针" }
+  ];
+
+  const COMPLETE = [
+    [0, 1, 3],
+    [1, 2, 4],
+    [2, 3, 5],
+    [3, 4, 6],
+    [4, 5, 0],
+    [5, 6, 1],
+    [6, 0, 2]
+  ];
+
+  function cloneSlots(s) { return s.map(function (row) { return row.slice(); }); }
+
+  function shareCount(a, b) {
+    const setA = {};
+    for (let i = 0; i < a.length; i++) if (a[i] >= 0) setA[a[i]] = (setA[a[i]] || 0) + 1;
+    let n = 0;
+    const seen = {};
+    for (let i = 0; i < b.length; i++) {
+      const x = b[i];
+      if (x >= 0 && setA[x] && !seen[x]) { n += 1; seen[x] = true; }
+    }
+    return n;
+  }
+
+  function sharedItems(a, b) {
+    const setA = {};
+    for (let i = 0; i < a.length; i++) if (a[i] >= 0) setA[a[i]] = true;
+    const out = [];
+    const seen = {};
+    for (let i = 0; i < b.length; i++) {
+      const x = b[i];
+      if (x >= 0 && setA[x] && !seen[x]) { out.push(x); seen[x] = true; }
+    }
+    return out;
+  }
+
+  function hasDup(row) {
+    const f = row.filter(function (x) { return x >= 0; });
+    return new Set(f).size !== f.length;
+  }
+
+  function conflicts(slots) {
+    const list = [];
+    for (let i = 0; i < 7; i++) {
+      if (hasDup(slots[i])) list.push({ type: "dup", slots: [i], items: [] });
+      for (let j = i + 1; j < 7; j++) {
+        const a = slots[i], b = slots[j];
+        const bothFull = a.every(function (x) { return x >= 0; }) && b.every(function (x) { return x >= 0; });
+        const sh = shareCount(a, b);
+        if (sh >= 2) list.push({ type: "share2", slots: [i, j], items: sharedItems(a, b) });
+        else if (bothFull && sh === 0) list.push({ type: "share0", slots: [i, j], items: [] });
+      }
+    }
+    return list;
+  }
+
+  function isPartialValid(slots) { return conflicts(slots).length === 0; }
+
+  function isSolved(slots) {
+    for (let i = 0; i < 7; i++) if (slots[i].some(function (x) { return x < 0; })) return false;
+    return isPartialValid(slots);
+  }
+
+  function trayOf(slots, given) {
+    if (given) return given.slice();
+    const need = [];
+    for (let i = 0; i < 7; i++) {
+      for (let j = 0; j < 3; j++) if (slots[i][j] < 0) need.push(COMPLETE[i][j]);
+    }
+    return need;
+  }
+
+  function solve(slots, tray) {
+    const s = cloneSlots(slots);
+    const t = tray.slice();
+    function firstEmpty() {
+      for (let i = 0; i < 7; i++) for (let j = 0; j < 3; j++) if (s[i][j] < 0) return [i, j];
+      return null;
+    }
+    function rec() {
+      if (!isPartialValid(s)) return null;
+      const emp = firstEmpty();
+      if (!emp) return isSolved(s) ? cloneSlots(s) : null;
+      const tried = {};
+      for (let k = 0; k < t.length; k++) {
+        const item = t[k];
+        if (tried[item]) continue;
+        tried[item] = true;
+        t.splice(k, 1);
+        s[emp[0]][emp[1]] = item;
+        const ans = rec();
+        if (ans) return ans;
+        s[emp[0]][emp[1]] = -1;
+        t.splice(k, 0, item);
+      }
+      return null;
+    }
+    return rec();
+  }
+
+  function holes(complete, mask) {
+    const slots = cloneSlots(complete);
+    for (let i = 0; i < 7; i++) for (let j = 0; j < 3; j++) if (mask[i] && mask[i][j]) slots[i][j] = -1;
+    return slots;
+  }
+
+  const L1_MASK = [
+    [0, 0, 1],
+    [0, 0, 1],
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0]
+  ];
+  const L2_MASK = [
+    [0, 1, 1],
+    [0, 0, 1],
+    [0, 1, 0],
+    [0, 0, 1],
+    [0, 0, 0],
+    [0, 0, 0],
+    [1, 0, 0]
+  ];
+
+  const L3_SLOTS = [
+    [0, 1, 3],
+    [1, 0, 2],
+    [2, 3, -1],
+    [3, 4, -1],
+    [4, 5, -1],
+    [5, 6, -1],
+    [6, -1, 2]
+  ];
+
+  const LEVELS = [
+    { id: 1, name: "两件", slots: holes(COMPLETE, L1_MASK), impossible: false },
+    { id: 2, name: "残柜", slots: holes(COMPLETE, L2_MASK), impossible: false },
+    { id: 3, name: "无解", slots: L3_SLOTS, tray: [5, 6, 0, 1], impossible: true }
+  ];
+
+  function startState(level) {
+    const slots = cloneSlots(level.slots);
+    const locked = slots.map(function (row) { return row.map(function (x) { return x >= 0; }); });
+    const tray = trayOf(slots, level.tray);
+    return { slots: slots, locked: locked, tray: tray, impossible: !!level.impossible };
+  }
+
+  root.CabinetEngine = {
+    ITEMS: ITEMS, COMPLETE: COMPLETE, LEVELS: LEVELS,
+    shareCount: shareCount, sharedItems: sharedItems, conflicts: conflicts,
+    isPartialValid: isPartialValid, isSolved: isSolved, solve: solve,
+    startState: startState, cloneSlots: cloneSlots, trayOf: trayOf
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);
+// </engine>
+
+(function () {
+  const E = window.CabinetEngine;
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  let dpr = 1, vw = 0, vh = 0;
+  let levelIndex = 0, slots = [], locked = [], tray = [];
+  let won = false, reason = null, highlight = null, shake = 0, message = "";
+  let msgT = 0, drag = null, layoutSlots = [], layoutTray = [];
+
+  function loadLevel(i) {
+    levelIndex = i;
+    const st = E.startState(E.LEVELS[i]);
+    slots = st.slots; locked = st.locked; tray = st.tray;
+    won = false; reason = null; highlight = null; shake = 0; message = ""; msgT = 0; drag = null;
+    document.getElementById("overlay").classList.remove("show");
+    document.getElementById("hud-level").textContent = String(i + 1);
+    document.getElementById("hud-name").textContent = E.LEVELS[i].name;
+    document.getElementById("hint").textContent = i === 2
+      ? "这一柜也许补不完。确定的话，点「不可能」。"
+      : "把下面的物件拖进空格。已放好的不能再挪。";
+    document.getElementById("win-title").textContent = "柜子补全";
+    layout();
+    draw();
+  }
+
+  function layout() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, r.width * dpr);
+    canvas.height = Math.max(1, r.height * dpr);
+    vw = r.width; vh = r.height;
+    const padX = 16, padTop = 10;
+    const trayH = 86;
+    const gridH = vh - trayH - padTop - 8;
+    const rowH = Math.min(64, Math.floor(gridH / 7) - 2);
+    const gap = Math.max(3, Math.floor((gridH - rowH * 7) / 8));
+    const y0 = padTop + Math.max(0, (gridH - (rowH * 7 + gap * 6)) / 2);
+    const w = vw - padX * 2;
+    layoutSlots = [];
+    for (let i = 0; i < 7; i++) {
+      const y = y0 + i * (rowH + gap);
+      const labelW = 36;
+      const sockW = Math.min(56, Math.floor((w - labelW - 16) / 3) - 6);
+      const socks = [];
+      const sox = padX + labelW + 8;
+      for (let j = 0; j < 3; j++) {
+        socks.push({ x: sox + j * (sockW + 8), y: y + 4, w: sockW, h: rowH - 8, slot: i, sock: j });
+      }
+      layoutSlots.push({ x: padX, y: y, w: w, h: rowH, socks: socks, slot: i });
+    }
+    layoutTray = [];
+    const tw = 52, th = 52;
+    const total = tray.length * (tw + 8) - 8;
+    let tx = Math.max(16, (vw - total) / 2);
+    const ty = vh - trayH + 16;
+    for (let i = 0; i < tray.length; i++) {
+      layoutTray.push({ x: tx, y: ty, w: tw, h: th, index: i });
+      tx += tw + 8;
+    }
+  }
+
+  function hitSocket(x, y) {
+    for (const row of layoutSlots) {
+      for (const s of row.socks) {
+        if (x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h) return s;
+      }
+    }
+    return null;
+  }
+  function hitTray(x, y) {
+    for (const t of layoutTray) {
+      if (x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h) return t;
+    }
+    return null;
+  }
+
+  function tryPlace(item, slot, sock) {
+    if (locked[slot][sock]) return { ok: false, why: "locked" };
+    if (slots[slot][sock] >= 0) return { ok: false, why: "occupied" };
+    slots[slot][sock] = item;
+    if (!E.isPartialValid(slots)) {
+      slots[slot][sock] = -1;
+      shake = 1;
+      message = "这样两格会共享不止一件，或出现重复。";
+      msgT = 1;
+      return { ok: false, why: "conflict" };
+    }
+    if (E.isSolved(slots)) winSolved();
+    return { ok: true };
+  }
+
+  function winSolved() {
+    if (won) return;
+    won = true;
+    reason = null;
+    document.getElementById("win-title").textContent = "柜子补全";
+    document.getElementById("win-sub").textContent = "任意两格恰好共享一样东西。";
+    document.getElementById("btn-next").textContent = levelIndex >= 2 ? "再来一次" : "下一关";
+    document.getElementById("overlay").classList.add("show");
+  }
+
+  function declareImpossible() {
+    const lv = E.LEVELS[levelIndex];
+    if (!lv.impossible) {
+      shake = 1;
+      message = "这个柜子还能补完，再试试。";
+      msgT = 1;
+      return { ok: false, correct: false };
+    }
+    const conf = E.conflicts(slots);
+    const pair = conf.find(function (c) { return c.type === "share2"; }) || conf[0];
+    reason = pair;
+    highlight = pair ? pair.slots.slice() : [0, 1];
+    const names = (pair && pair.items || []).map(function (id) { return "「" + E.ITEMS[id].name + "」"; }).join("和");
+    const body = pair && pair.type === "share2"
+      ? "第" + (pair.slots[0] + 1) + "格和第" + (pair.slots[1] + 1) + "格已经同时有" + names + "。无论怎么补，都无法做到“恰好共享一件”。"
+      : "这两格已经冲突，这个柜子不可能补完。";
+    won = true;
+    document.getElementById("win-title").textContent = "不可能补完";
+    document.getElementById("win-sub").textContent = body;
+    document.getElementById("btn-next").textContent = "再来一次";
+    document.getElementById("overlay").classList.add("show");
+    draw();
+    return { ok: true, correct: true, reason: body, highlight: highlight };
+  }
+
+  function drawItem(id, x, y, s, lifted) {
+    const r = 8;
+    ctx.save();
+    if (lifted) {
+      ctx.shadowColor = "rgba(0,0,0,0.55)";
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 4;
+    }
+    round(x, y, s, s, r);
+    const g = ctx.createLinearGradient(x, y, x, y + s);
+    g.addColorStop(0, "#3a2f24");
+    g.addColorStop(1, "#241c16");
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.shadowColor = "transparent";
+    ctx.strokeStyle = lifted ? "#f0d090" : "#c4a06a";
+    ctx.lineWidth = lifted ? 2.2 : 1.4;
+    ctx.stroke();
+    ctx.fillStyle = "#f0d8a8";
+    ctx.font = "600 " + Math.floor(s * 0.42) + "px \"Songti SC\", \"Noto Serif SC\", serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(E.ITEMS[id].name, x + s / 2, y + s / 2 + 1);
+    ctx.restore();
+  }
+
+  function round(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
+    ctx.fillStyle = "#0b0908";
+    ctx.fillRect(0, 0, vw, vh);
+
+    const ox = shake > 0 ? Math.sin(shake * 30) * 5 * shake : 0;
+    ctx.save();
+    ctx.translate(ox, 0);
+
+    for (let i = 0; i < layoutSlots.length; i++) {
+      const row = layoutSlots[i];
+      const lit = highlight && highlight.indexOf(i) >= 0;
+      round(row.x, row.y, row.w, row.h, 8);
+      ctx.fillStyle = lit ? "#3a1e1a" : "#1a1510";
+      ctx.fill();
+      ctx.strokeStyle = lit ? "#e08a7a" : "#3a322a";
+      ctx.lineWidth = lit ? 2 : 1;
+      ctx.stroke();
+      ctx.fillStyle = lit ? "#e08a7a" : "#8a7d6e";
+      ctx.font = "13px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(i + 1), row.x + 18, row.y + row.h / 2);
+
+      for (let j = 0; j < 3; j++) {
+        const s = row.socks[j];
+        const item = slots[i][j];
+        const isDragSrc = drag && drag.from === "slot" && drag.slot === i && drag.sock === j;
+        round(s.x, s.y, s.w, s.h, 7);
+        if (item >= 0 && !isDragSrc) {
+          // item drawn below
+        } else {
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = "rgba(228,192,130,0.55)";
+          ctx.lineWidth = 1.4;
+          ctx.fillStyle = "rgba(228,192,130,0.06)";
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "rgba(228,192,130,0.4)";
+          ctx.font = "16px sans-serif";
+          ctx.fillText("＋", s.x + s.w / 2, s.y + s.h / 2);
+        }
+        if (item >= 0 && !isDragSrc) {
+          const pad = 3;
+          drawItem(item, s.x + pad, s.y + pad, Math.min(s.w, s.h) - pad * 2, false);
+          if (locked[i][j]) {
+            ctx.fillStyle = "rgba(0,0,0,0.15)";
+            ctx.fillRect(s.x + 3, s.y + 3, s.w - 6, 3);
+          }
+        }
+      }
+    }
+
+    const trayY = vh - 86;
+    ctx.fillStyle = "#14110e";
+    ctx.fillRect(0, trayY, vw, 86);
+    ctx.strokeStyle = "#3a322a";
+    ctx.beginPath(); ctx.moveTo(0, trayY); ctx.lineTo(vw, trayY); ctx.stroke();
+    ctx.fillStyle = "#8a7d6e";
+    ctx.font = "11px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("可拖动的物件", 16, trayY + 4);
+
+    for (const t of layoutTray) {
+      if (drag && drag.from === "tray" && drag.index === t.index) {
+        round(t.x, t.y, t.w, t.h, 8);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "rgba(228,192,130,0.3)";
+        ctx.stroke();
+        ctx.setLineDash([]);
+        continue;
+      }
+      drawItem(tray[t.index], t.x, t.y, t.w, false);
+    }
+
+    if (msgT > 0 && message) {
+      ctx.globalAlpha = Math.min(1, msgT * 2);
+      const mw = Math.min(320, vw - 40);
+      const mx = (vw - mw) / 2, my = 8;
+      round(mx, my, mw, 36, 8);
+      ctx.fillStyle = "#2a1c18";
+      ctx.fill();
+      ctx.strokeStyle = "#8a4a4a";
+      ctx.stroke();
+      ctx.fillStyle = "#e8b0a0";
+      ctx.font = "12px \"PingFang SC\", \"Noto Sans SC\", sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(message, vw / 2, my + 18);
+      ctx.globalAlpha = 1;
+    }
+
+    if (drag) {
+      drawItem(drag.item, drag.x - 26, drag.y - 26, 52, true);
+    }
+    ctx.restore();
+  }
+
+  function eventPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  canvas.addEventListener("pointerdown", function (ev) {
+    if (won) return;
+    ev.preventDefault();
+    try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+    const p = eventPos(ev);
+    const t = hitTray(p.x, p.y);
+    if (t) {
+      drag = { id: ev.pointerId, from: "tray", index: t.index, item: tray[t.index], x: p.x, y: p.y };
+      draw();
+    }
+  });
+  canvas.addEventListener("pointermove", function (ev) {
+    if (!drag || drag.id !== ev.pointerId) return;
+    const p = eventPos(ev);
+    drag.x = p.x; drag.y = p.y;
+    draw();
+  });
+  function endPointer(ev) {
+    if (!drag || drag.id !== ev.pointerId) return;
+    const p = eventPos(ev);
+    const sock = hitSocket(p.x, p.y);
+    const item = drag.item;
+    const fromIndex = drag.index;
+    drag = null;
+    if (sock) {
+      const res = tryPlace(item, sock.slot, sock.sock);
+      if (res.ok) tray.splice(fromIndex, 1);
+    }
+    try { canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
+    layout();
+    draw();
+  }
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  document.getElementById("btn-reset").addEventListener("click", function () { loadLevel(levelIndex); });
+  document.getElementById("btn-imp").addEventListener("click", declareImpossible);
+  document.getElementById("btn-next").addEventListener("click", function () {
+    if (levelIndex >= E.LEVELS.length - 1) loadLevel(0);
+    else loadLevel(levelIndex + 1);
+  });
+  window.addEventListener("resize", function () { layout(); draw(); });
+
+  function tick() {
+    let dirty = false;
+    if (shake > 0) { shake = Math.max(0, shake - 0.06); dirty = true; }
+    if (msgT > 0) { msgT = Math.max(0, msgT - 0.012); dirty = true; }
+    if (dirty) draw();
+    requestAnimationFrame(tick);
+  }
+
+  window.__test = {
+    setLevel: function (n) { loadLevel((n | 0) - 1); return this.getState(); },
+    place: function (slot, sock, item) {
+      const ix = tray.indexOf(item);
+      if (ix < 0) return { ok: false, why: "not-in-tray" };
+      const res = tryPlace(item, slot, sock);
+      if (res.ok) tray.splice(ix, 1);
+      layout(); draw();
+      return Object.assign({ tray: tray.slice() }, res, this.getState());
+    },
+    applySolution: function () {
+      const sol = E.solve(slots, tray);
+      if (!sol) return { ok: false, state: this.getState() };
+      slots = sol;
+      tray = [];
+      layout();
+      if (E.isSolved(slots)) winSolved();
+      draw();
+      return { ok: true, state: this.getState() };
+    },
+    declareImpossible: declareImpossible,
+    socketScreen: function (slot, sock) {
+      const s = layoutSlots[slot].socks[sock];
+      return { x: s.x + s.w / 2, y: s.y + s.h / 2 };
+    },
+    trayScreen: function (index) {
+      const t = layoutTray[index];
+      return t ? { x: t.x + t.w / 2, y: t.y + t.h / 2, item: tray[index] } : null;
+    },
+    getState: function () {
+      return {
+        level: levelIndex + 1,
+        name: E.LEVELS[levelIndex].name,
+        slots: E.cloneSlots(slots),
+        tray: tray.slice(),
+        won: won,
+        impossible: !!E.LEVELS[levelIndex].impossible,
+        valid: E.isPartialValid(slots),
+        solved: E.isSolved(slots),
+        highlight: highlight && highlight.slice(),
+        reason: reason && reason.type
+      };
+    }
+  };
+
+  loadLevel(0);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
